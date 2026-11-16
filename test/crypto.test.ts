@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { b64url, decrypt, deriveKeys, encrypt } from '../src/crypto.ts';
-import { PASSWORD, form, setup } from './helpers.ts';
+import { form, PASSWORD, setup } from './helpers.ts';
 
 const key = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
 
@@ -56,12 +56,13 @@ test('admin pages require a session, and forms require the CSRF token', async ()
   assert.equal(anon.status, 303);
   assert.match(anon.headers.get('location') ?? '', /^\/admin\/login/);
 
-  const cookie = (
-    await request('/admin/login', form({ password: PASSWORD, return_to: '/admin' }))
-  ).headers
+  const cookie = (await request('/admin/login', form({ password: PASSWORD, return_to: '/admin' }))).headers
     .get('set-cookie')
     ?.split(';')[0] as string;
-  const noCsrf = await request('/admin/revoke-sessions', { ...form({}), headers: { ...form({}).headers, Cookie: cookie } });
+  const noCsrf = await request('/admin/revoke-sessions', {
+    ...form({}),
+    headers: { ...form({}).headers, Cookie: cookie },
+  });
   assert.equal(noCsrf.status, 403);
 });
 

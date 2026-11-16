@@ -59,18 +59,31 @@ async function signIn(ctx: Awaited<ReturnType<typeof setup>>, redirectUri = CALL
 const mcp = (request: Awaited<ReturnType<typeof setup>>['request'], token: string, body: unknown) =>
   request('/mcp', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      Authorization: `Bearer ${token}`,
+    },
     body: JSON.stringify(body),
   });
 
 test('metadata documents point Claude at this server', async () => {
   const { request } = await setup();
-  const pr = (await (await request('/.well-known/oauth-protected-resource')).json()) as Record<string, unknown>;
+  const pr = (await (await request('/.well-known/oauth-protected-resource')).json()) as Record<
+    string,
+    unknown
+  >;
   assert.equal(pr.resource, `${BASE}/mcp`);
   assert.deepEqual(pr.authorization_servers, [BASE]);
-  const pr2 = (await (await request('/.well-known/oauth-protected-resource/mcp')).json()) as Record<string, unknown>;
+  const pr2 = (await (await request('/.well-known/oauth-protected-resource/mcp')).json()) as Record<
+    string,
+    unknown
+  >;
   assert.equal(pr2.resource, `${BASE}/mcp`);
-  const as = (await (await request('/.well-known/oauth-authorization-server')).json()) as Record<string, unknown>;
+  const as = (await (await request('/.well-known/oauth-authorization-server')).json()) as Record<
+    string,
+    unknown
+  >;
   assert.equal(as.issuer, BASE);
   assert.deepEqual(as.code_challenge_methods_supported, ['S256']);
   assert.equal(as.registration_endpoint, `${BASE}/register`);
@@ -78,7 +91,11 @@ test('metadata documents point Claude at this server', async () => {
 
 test('an unauthenticated MCP call gets 401 with the metadata pointer', async () => {
   const { request } = await setup();
-  const res = await request('/mcp', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } });
+  const res = await request('/mcp', {
+    method: 'POST',
+    body: '{}',
+    headers: { 'Content-Type': 'application/json' },
+  });
   assert.equal(res.status, 401);
   assert.equal(
     res.headers.get('www-authenticate'),
@@ -113,10 +130,15 @@ test('full sign-in: login, consent, code, tokens, then MCP works', async () => {
   assert.equal(init.result.protocolVersion, '2025-06-18');
   assert.equal(init.result.serverInfo.name, 'switchboard');
 
-  const note = await mcp(ctx.request, tokens.access_token, { jsonrpc: '2.0', method: 'notifications/initialized' });
+  const note = await mcp(ctx.request, tokens.access_token, {
+    jsonrpc: '2.0',
+    method: 'notifications/initialized',
+  });
   assert.equal(note.status, 202);
 
-  const list = (await (await mcp(ctx.request, tokens.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json()) as {
+  const list = (await (
+    await mcp(ctx.request, tokens.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+  ).json()) as {
     result: { tools: { name: string }[] };
   };
   assert.deepEqual(
@@ -177,7 +199,9 @@ test('an unregistered redirect URI is shown an error, never redirected to', asyn
 
 test('a loopback redirect matches on any port', async () => {
   const ctx = await setup();
-  const client = (await (await register(ctx.request, ['http://localhost:3118/callback'])).json()) as { client_id: string };
+  const client = (await (await register(ctx.request, ['http://localhost:3118/callback'])).json()) as {
+    client_id: string;
+  };
   const q = new URLSearchParams({
     response_type: 'code',
     client_id: client.client_id,
@@ -185,7 +209,9 @@ test('a loopback redirect matches on any port', async () => {
     code_challenge: await sha256('y'.repeat(43)),
     code_challenge_method: 'S256',
   });
-  const page = await (await ctx.request(`/authorize?${q}`, { headers: { Cookie: await login(ctx.request) } })).text();
+  const page = await (
+    await ctx.request(`/authorize?${q}`, { headers: { Cookie: await login(ctx.request) } })
+  ).text();
   assert.match(page, /localhost:51234/);
   assert.match(page, /runs on your own computer/);
 });
@@ -228,18 +254,30 @@ test('refresh tokens rotate, and reusing an old one revokes the whole sign-in', 
   const { exchange, client } = await signIn(ctx);
   const first = (await (await exchange()).json()) as { access_token: string; refresh_token: string };
   const refresh = (token: string) =>
-    ctx.request('/token', form({ grant_type: 'refresh_token', refresh_token: token, client_id: client.client_id }));
+    ctx.request(
+      '/token',
+      form({ grant_type: 'refresh_token', refresh_token: token, client_id: client.client_id }),
+    );
 
-  const second = (await (await refresh(first.refresh_token)).json()) as { access_token: string; refresh_token: string };
+  const second = (await (await refresh(first.refresh_token)).json()) as {
+    access_token: string;
+    refresh_token: string;
+  };
   assert.notEqual(second.refresh_token, first.refresh_token);
-  assert.equal((await mcp(ctx.request, second.access_token, { jsonrpc: '2.0', id: 1, method: 'ping' })).status, 200);
+  assert.equal(
+    (await mcp(ctx.request, second.access_token, { jsonrpc: '2.0', id: 1, method: 'ping' })).status,
+    200,
+  );
 
   const replay = await refresh(first.refresh_token);
   assert.equal(replay.status, 400);
   assert.equal(((await replay.json()) as { error: string }).error, 'invalid_grant');
 
   // The thief's replay ended the family: the newest tokens stop working too.
-  assert.equal((await mcp(ctx.request, second.access_token, { jsonrpc: '2.0', id: 1, method: 'ping' })).status, 401);
+  assert.equal(
+    (await mcp(ctx.request, second.access_token, { jsonrpc: '2.0', id: 1, method: 'ping' })).status,
+    401,
+  );
   assert.equal((await refresh(second.refresh_token)).status, 400);
 });
 
@@ -253,7 +291,10 @@ test('"Revoke all Claude sessions" ends every token', async () => {
     headers: { ...form({}).headers, Cookie: cookie },
   });
   assert.equal(res.status, 303);
-  assert.equal((await mcp(ctx.request, tokens.access_token, { jsonrpc: '2.0', id: 1, method: 'ping' })).status, 401);
+  assert.equal(
+    (await mcp(ctx.request, tokens.access_token, { jsonrpc: '2.0', id: 1, method: 'ping' })).status,
+    401,
+  );
 });
 
 test('tokens are stored only as hashes', async () => {
