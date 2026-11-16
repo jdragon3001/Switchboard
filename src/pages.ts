@@ -12,24 +12,65 @@ export function layout(title: string, body: Html) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} · Switchboard</title>
 <style>
-  :root { color-scheme: light dark; --fg:#1b1b1f; --bg:#fafafa; --muted:#6b6b76; --line:#e2e2e8; --accent:#2f5bd3; --bad:#b42318; --card:#fff; }
-  @media (prefers-color-scheme: dark) { :root { --fg:#ececf1; --bg:#131316; --muted:#9a9aa6; --line:#2c2c33; --accent:#7d9cff; --bad:#ff8a80; --card:#1b1b20; } }
+  :root { color-scheme: light dark;
+    --fg:#17171c; --bg:#f6f6f8; --card:#fff; --muted:#6b6b78; --line:#e6e6ec; --soft:#f1f1f5;
+    --accent:#3355d6; --accent-fg:#fff; --ok:#16794a; --ok-bg:#e7f6ee; --bad:#b42318; --bad-bg:#fdecea; }
+  @media (prefers-color-scheme: dark) { :root {
+    --fg:#ececf1; --bg:#111114; --card:#1a1a1f; --muted:#9a9aa8; --line:#2b2b33; --soft:#232329;
+    --accent:#7d9cff; --accent-fg:#0b0b10; --ok:#5fd394; --ok-bg:#15291f; --bad:#ff8a80; --bad-bg:#2f1716; } }
   * { box-sizing: border-box; }
-  body { margin:0; font: 15px/1.5 system-ui, -apple-system, sans-serif; color:var(--fg); background:var(--bg); }
-  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
-  h1 { font-size: 22px; margin: 0 0 16px; } h2 { font-size: 17px; margin: 28px 0 8px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin:12px 0; }
-  table { width:100%; border-collapse: collapse; } td, th { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align: middle; }
-  th { font-weight:600; color:var(--muted); font-size:13px; }
-  input[type=text], input[type=password] { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--fg); min-width: 0; }
-  button { font:inherit; padding:7px 12px; border-radius:7px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  body { margin:0; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--fg); background:var(--bg); -webkit-font-smoothing: antialiased; }
+  main { max-width: 820px; margin: 0 auto; padding: 0 16px 72px; }
+  a { color: var(--accent); }
+  h1 { font-size: 24px; letter-spacing: -0.01em; margin: 28px 0 16px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 32px 0 10px; }
+  header.top { display:flex; align-items:center; gap:20px; padding:18px 0; border-bottom:1px solid var(--line); }
+  header.top .brand { font-weight:700; font-size:17px; letter-spacing:-0.01em; margin-right:auto; display:flex; align-items:center; gap:8px; }
+  header.top .brand i { width:22px; height:22px; border-radius:6px; background:var(--accent); display:inline-block; }
+  header.top nav { display:flex; gap:4px; }
+  header.top nav a { color:var(--muted); text-decoration:none; padding:6px 10px; border-radius:7px; font-size:14px; }
+  header.top nav a[aria-current] { color:var(--fg); background:var(--soft); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin:12px 0; }
+  .flash { border-radius:10px; padding:12px 16px; margin:20px 0 0; background:var(--ok-bg); color:var(--ok); }
+  .flash.bad { background:var(--bad-bg); color:var(--bad); }
+  .connector { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  .connector code { flex:1; min-width:0; overflow-wrap:anywhere; background:var(--soft); padding:8px 12px; border-radius:8px; font-size:13px; }
+  .app { padding:0; }
+  .app-head { display:flex; align-items:center; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); }
+  .app-head h3 { margin:0; font-size:16px; }
+  .logo { width:30px; height:30px; border-radius:8px; color:#fff; font-weight:700; display:grid; place-items:center; font-size:15px; flex:none; }
+  .count { margin-left:auto; color:var(--muted); font-size:13px; }
+  .acct { display:flex; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .acct .who { flex:1; min-width:180px; }
+  .acct .label { font-weight:600; }
+  .acct .sub { color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+  .pill { font-size:12px; padding:2px 9px; border-radius:99px; background:var(--ok-bg); color:var(--ok); white-space:nowrap; }
+  .pill.bad { background:var(--bad-bg); color:var(--bad); }
+  .actions { display:flex; gap:6px; align-items:center; }
+  .empty { padding:14px 18px; color:var(--muted); font-size:14px; border-bottom:1px solid var(--line); }
+  .add { padding:14px 18px; background:var(--soft); border-radius:0 0 11px 11px; }
+  .add form, form.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0; }
+  .add input { flex:1; min-width:140px; }
+  .hint { color:var(--muted); font-size:13px; margin:8px 0 0; }
+  details.more { position:relative; }
+  details.more > summary { list-style:none; }
+  details.more > summary::-webkit-details-marker { display:none; }
+  details.more[open] > .menu { position:absolute; right:0; top:calc(100% + 6px); z-index:5; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; width:min(300px, 85vw); box-shadow:0 8px 24px rgba(0,0,0,.12); display:grid; gap:10px; }
+  .menu form { display:flex; gap:6px; margin:0; } .menu input { flex:1; min-width:0; }
+  table { width:100%; border-collapse: collapse; } td, th { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); vertical-align: middle; font-size:14px; }
+  th { font-weight:600; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .table-wrap { overflow-x:auto; }
+  input[type=text], input[type=password] { font:inherit; font-size:14px; padding:8px 11px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); min-width:0; }
+  input:focus-visible, button:focus-visible, summary:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  button, summary.btn { font:inherit; font-size:14px; padding:7px 13px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; white-space:nowrap; }
+  button:hover, summary.btn:hover { background:var(--soft); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); font-weight:600; }
+  button.primary:hover { filter:brightness(1.08); background:var(--accent); }
   button.danger { color:var(--bad); }
-  form.inline { display:inline-flex; gap:6px; align-items:center; flex-wrap: wrap; margin: 2px 0; }
-  .muted { color:var(--muted); font-size:13px; } .bad { color:var(--bad); } .ok { color: #1a7f37; }
-  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  button.small, summary.btn.small { padding:5px 10px; font-size:13px; }
+  .muted { color:var(--muted); font-size:13px; } .bad { color:var(--bad); } .ok { color: var(--ok); }
+  .split { display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
   code { font-size: 13px; }
-  nav { display:flex; gap:16px; margin-bottom: 16px; font-size:14px; } nav a { color: var(--accent); }
 </style>
 </head>
 <body><main>${body}</main></body>
@@ -88,4 +129,16 @@ export function consentPage(p: {
 
 export function infoPage(title: string, body: Html) {
   return layout(title, html`<h1>${title}</h1><div class="card">${body}</div>`);
+}
+
+export function adminHeader(current: 'accounts' | 'activity', csrf: string) {
+  const link = (href: string, name: string, key: typeof current) =>
+    current === key
+      ? html`<a href="${href}" aria-current="page">${name}</a>`
+      : html`<a href="${href}">${name}</a>`;
+  return html`<header class="top">
+  <span class="brand"><i></i>Switchboard</span>
+  <nav>${link('/admin', 'Accounts', 'accounts')}${link('/admin/activity', 'Activity', 'activity')}</nav>
+  <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="small" type="submit">Sign out</button></form>
+</header>`;
 }

@@ -5,7 +5,7 @@ import type { AppEnv } from './app.ts';
 import type { Env } from './config.ts';
 import { randomToken, sha256 } from './crypto.ts';
 import * as repo from './db.ts';
-import { infoPage, layout, loginPage, messagePage } from './pages.ts';
+import { adminHeader, infoPage, layout, loginPage, messagePage } from './pages.ts';
 import { PROVIDERS, providerById } from './providers/index.ts';
 import { CallCtx, type OAuthSpec, type Provider, ToolError } from './providers/kit.ts';
 import {
@@ -27,7 +27,8 @@ const callbackUrl = (env: Env, provider: string) => `${env.config.PUBLIC_URL}/ca
 const configured = (env: Env, p: Provider) =>
   p.auth.kind === 'api_key' || (!!p.auth.clientId(env) && !!p.auth.clientSecret(env));
 
-const done = (c: Context, msg: string) => c.redirect(`/admin?msg=${encodeURIComponent(msg)}`, 303);
+const done = (c: Context, msg: string, tone: 'ok' | 'bad' = 'ok') =>
+  c.redirect(`/admin?msg=${encodeURIComponent(msg)}${tone === 'bad' ? '&tone=bad' : ''}`, 303);
 
 /** Requires a signed-in owner and, for form posts, a valid CSRF token. Returns the session or a response. */
 async function guard(
@@ -68,7 +69,14 @@ export function adminRoutes(app: Hono<AppEnv>): void {
   app.get('/admin', async (c) => {
     const g = await guard(c, false);
     if (g instanceof Response) return g;
-    return c.html(await dashboard(c.var.env, await csrfToken(c.var.env, g.session), c.req.query('msg')));
+    return c.html(
+      await dashboard(
+        c.var.env,
+        await csrfToken(c.var.env, g.session),
+        c.req.query('msg'),
+        c.req.query('tone') === 'bad',
+      ),
+    );
   });
 
   app.get('/admin/activity', async (c) => {
@@ -78,18 +86,18 @@ export function adminRoutes(app: Hono<AppEnv>): void {
     return c.html(
       layout(
         'Activity',
-        html`<nav><a href="/admin">Accounts</a><a href="/admin/activity">Activity</a></nav>
+        html`${adminHeader('activity', await csrfToken(c.var.env, g.session))}
 <h1>Recent tool calls</h1>
-<div class="card"><table>
+<div class="card"><div class="table-wrap"><table>
 <tr><th>Time (UTC)</th><th>Tool</th><th>Account</th><th>Result</th><th>ms</th></tr>
 ${rows.map(
   (
     r,
   ) => html`<tr><td>${new Date(r.ts).toISOString().replace('T', ' ').slice(0, 19)}</td><td><code>${r.tool}</code></td>
-<td>${r.label ? `${r.provider}:${r.label}` : '—'}</td><td class="${r.ok ? 'ok' : 'bad'}">${r.ok ? 'ok' : r.error_code}</td><td>${r.duration_ms}</td></tr>`,
+<td>${r.label ? `${r.provider}:${r.label}` : '—'}</td><td><span class="pill ${r.ok ? '' : 'bad'}">${r.ok ? 'ok' : r.error_code}</span></td><td>${r.duration_ms}</td></tr>`,
 )}
-</table>
-<p class="muted">Only the tool, account, result and time are recorded, never what was searched or read.</p></div>`,
+</table></div>
+<p class="hint">Only the tool, account, result and time are recorded, never what was searched or read.</p></div>`,
       ),
     );
   });
@@ -99,11 +107,12 @@ ${rows.map(
     if (g instanceof Response) return g;
     const env = c.var.env;
     const p = providerById(c.req.param('provider'));
-    if (!p || p.auth.kind !== 'oauth2' || !configured(env, p)) return done(c, 'That app is not set up.');
+    if (!p || p.auth.kind !== 'oauth2' || !configured(env, p))
+      return done(c, 'That app is not set up.', 'bad');
     const label = String(g.form.label ?? '')
       .trim()
       .toLowerCase();
-    if (!LABEL.test(label) || label === 'all') return done(c, LABEL_HELP);
+    if (!LABEL.test(label) || label === 'all') return done(c, LABEL_HELP, 'bad');
     const state = randomToken();
     const verifier = randomToken(48);
     await repo.savePending(env.db, {
@@ -161,7 +170,7 @@ ${rows.map(
       .trim()
       .toLowerCase();
     const key = String(g.form.key ?? '').trim();
-    if (!LABEL.test(label) || label === 'all') return done(c, LABEL_HELP);
+    if (!LABEL.test(label) || label === 'all') return done(c, LABEL_HELP, 'bad');
     if (!p.auth.keyPattern.test(key)) return done(c, `That doesn't look like a ${p.displayName} key.`);
     try {
       return done(c, await store(env, p, label, 'api_key', { api_key: key }, ''));
@@ -179,16 +188,16 @@ ${rows.map(
     const env = c.var.env;
     const a = await repo.getAccount(env.db, c.req.param('id'));
     const p = a && providerById(a.provider);
-    if (!a || !p) return done(c, 'That account no longer exists.');
+    if (!a || !p) return done(c, 'That account no longer exists.', 'bad');
     switch (c.req.param('action')) {
       case 'rename': {
         const label = String(g.form.label ?? '')
           .trim()
           .toLowerCase();
-        if (!LABEL.test(label) || label === 'all') return done(c, LABEL_HELP);
+        if (!LABEL.test(label) || label === 'all') return done(c, LABEL_HELP, 'bad');
         const clash = await repo.findAccount(env.db, a.provider, label);
         if (clash && clash.id !== a.id)
-          return done(c, `Another ${p.displayName} account is already labelled "${label}".`);
+          return done(c, `Another ${p.displayName} account is already labelled "${label}".`, 'bad');
         await repo.renameAccount(env.db, a.id, label);
         return done(c, `Renamed to "${label}".`);
       }
@@ -207,10 +216,11 @@ ${rows.map(
           return done(
             c,
             `${p.displayName} "${a.label}" failed: ${e instanceof ToolError ? e.message : 'unexpected error'}`,
+            'bad',
           );
         }
       default:
-        return done(c, 'Unknown action.');
+        return done(c, 'Unknown action.', 'bad');
     }
   });
 
@@ -327,61 +337,69 @@ async function store(
     : `Connected ${p.displayName} "${label}" (${who.displayName}).`;
 }
 
-async function dashboard(env: Env, csrf: string, msg?: string) {
+const LOGO: Record<string, [string, string]> = {
+  google: ['G', '#4285f4'],
+  slack: ['S', '#4a154b'],
+  notion: ['N', '#191919'],
+  linear: ['L', '#5e6ad2'],
+};
+
+async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
   const accounts = await repo.listAccounts(env.db);
   const csrfField = html`<input type="hidden" name="csrf" value="${csrf}">`;
-  const section = (p: Provider) => {
+  const labelInput = html`<input type="text" name="label" placeholder="Label, e.g. work" required pattern="[a-z0-9][a-z0-9_\\-]{0,30}" title="${LABEL_HELP}" autocomplete="off">`;
+  const app = (p: Provider) => {
     const mine = accounts.filter((a) => a.provider === p.id);
-    const isOAuth = p.auth.kind === 'oauth2';
-    return html`<h2>${p.displayName}</h2>
-<div class="card">
-  ${
-    mine.length
-      ? html`<table><tr><th>Label</th><th>Account</th><th>Status</th><th></th></tr>
-    ${mine.map(
-      (a) => html`<tr>
-      <td><form class="inline" method="post" action="/admin/accounts/${a.id}/rename">${csrfField}
-        <input type="text" name="label" value="${a.label}" size="10" aria-label="Label"><button type="submit">Rename</button></form></td>
-      <td>${a.display_name}</td>
-      <td class="${a.status === 'active' ? 'ok' : 'bad'}">${a.status === 'active' ? 'active' : 'needs reconnect'}</td>
-      <td>
-        <form class="inline" method="post" action="/admin/accounts/${a.id}/test">${csrfField}<button type="submit">Test</button></form>
-        ${
-          isOAuth && configured(env, p)
-            ? html`<form class="inline" method="post" action="/admin/connect/${p.id}">${csrfField}<input type="hidden" name="label" value="${a.label}"><button type="submit">Reconnect</button></form>`
-            : ''
-        }
-        <form class="inline" method="post" action="/admin/accounts/${a.id}/remove">${csrfField}<button class="danger" type="submit">Remove</button></form>
-      </td></tr>`,
-    )}</table>`
-      : html`<p class="muted">No ${p.displayName} accounts yet.</p>`
-  }
-  ${
-    !configured(env, p)
-      ? html`<p class="muted">Set ${p.id.toUpperCase()}_CLIENT_ID and ${p.id.toUpperCase()}_CLIENT_SECRET to connect ${p.displayName}. See docs/providers.md.</p>`
-      : isOAuth
-        ? html`<form class="inline" method="post" action="/admin/connect/${p.id}">${csrfField}
-      <input type="text" name="label" placeholder="label, e.g. work" required pattern="[a-z0-9][a-z0-9_\\-]{0,30}">
-      <button class="primary" type="submit">Connect ${p.displayName}</button></form>`
-        : html`<form class="inline" method="post" action="/admin/apikey/${p.id}">${csrfField}
-      <input type="text" name="label" placeholder="label, e.g. work" required pattern="[a-z0-9][a-z0-9_\\-]{0,30}">
-      <input type="password" name="key" placeholder="${p.displayName} key" required autocomplete="off">
-      <button class="primary" type="submit">Add ${p.displayName} key</button></form>
-      <p class="muted">Get a key at <a href="${p.auth.kind === 'api_key' ? p.auth.helpUrl : ''}">${p.auth.kind === 'api_key' ? p.auth.helpUrl : ''}</a>.</p>`
-  }
+    const canOAuth = p.auth.kind === 'oauth2' && configured(env, p);
+    const [letter, color] = LOGO[p.id] ?? [p.displayName.charAt(0), '#666'];
+    const row = (a: (typeof mine)[number]) => html`<div class="acct">
+  <div class="who"><div class="label">${a.label}</div><div class="sub">${a.display_name}</div></div>
+  <span class="pill ${a.status === 'active' ? '' : 'bad'}">${a.status === 'active' ? 'Active' : 'Needs reconnect'}</span>
+  <div class="actions">
+    <form method="post" action="/admin/accounts/${a.id}/test">${csrfField}<button class="small" type="submit">Test</button></form>
+    ${
+      canOAuth
+        ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}<input type="hidden" name="label" value="${a.label}"><button class="small" type="submit">Reconnect</button></form>`
+        : ''
+    }
+    <details class="more"><summary class="btn small" aria-label="More actions for ${a.label}">More</summary>
+      <div class="menu">
+        <form method="post" action="/admin/accounts/${a.id}/rename">${csrfField}
+          <input type="text" name="label" value="${a.label}" aria-label="New label" required pattern="[a-z0-9][a-z0-9_\\-]{0,30}"><button class="small" type="submit">Rename</button></form>
+        <form method="post" action="/admin/accounts/${a.id}/remove">${csrfField}<button class="small danger" type="submit">Remove ${a.label}</button></form>
+      </div>
+    </details>
+  </div>
 </div>`;
+    const add =
+      p.auth.kind === 'api_key'
+        ? html`<form method="post" action="/admin/apikey/${p.id}">${csrfField}${labelInput}
+      <input type="password" name="key" placeholder="${p.displayName} key" required autocomplete="off" aria-label="${p.displayName} key">
+      <button class="primary" type="submit">Add ${p.displayName}</button></form>
+      <p class="hint">Get a key at <a href="${p.auth.helpUrl}" target="_blank" rel="noopener">${p.auth.helpUrl.replace('https://', '')}</a>.</p>`
+        : canOAuth
+          ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}${labelInput}
+      <button class="primary" type="submit">Connect ${p.displayName}</button></form>`
+          : html`<p class="hint" style="margin:0">Set ${p.id.toUpperCase()}_CLIENT_ID and ${p.id.toUpperCase()}_CLIENT_SECRET to connect ${p.displayName}. See docs/providers.md.</p>`;
+    return html`<section class="card app">
+  <div class="app-head"><span class="logo" style="background:${color}">${letter}</span><h3>${p.displayName}</h3>
+    <span class="count">${mine.length} ${mine.length === 1 ? 'account' : 'accounts'}</span></div>
+  ${mine.length ? mine.map(row) : html`<div class="empty">No ${p.displayName} accounts yet.</div>`}
+  <div class="add">${add}</div>
+</section>`;
   };
   return layout(
     'Accounts',
-    html`<nav><a href="/admin">Accounts</a><a href="/admin/activity">Activity</a></nav>
-<h1>Switchboard</h1>
-${msg ? html`<div class="card"><p>${msg}</p></div>` : ''}
-<div class="card"><p>Claude connector URL: <code>${env.config.PUBLIC_URL}/mcp</code></p></div>
-${PROVIDERS.map(section)}
+    html`${adminHeader('accounts', csrf)}
+${msg ? html`<div class="flash ${bad ? 'bad' : ''}" role="status">${msg}</div>` : ''}
+<h1>Accounts</h1>
+<div class="card connector"><span class="muted">Claude connector URL</span><code>${env.config.PUBLIC_URL}/mcp</code></div>
+<h2>Apps</h2>
+${PROVIDERS.map(app)}
 <h2>Claude sign-ins</h2>
-<div class="card row">
-  <form class="inline" method="post" action="/admin/revoke-sessions">${csrfField}<button class="danger" type="submit">Revoke all Claude sessions</button></form>
-  <form class="inline" method="post" action="/admin/logout">${csrfField}<button type="submit">Sign out</button></form>
+<div class="card split">
+  <span class="muted">Signs Claude out everywhere. Claude asks you to sign in again next time.</span>
+  <form method="post" action="/admin/revoke-sessions">${csrfField}<button class="danger" type="submit">Revoke all Claude sessions</button></form>
 </div>`,
   );
 }
