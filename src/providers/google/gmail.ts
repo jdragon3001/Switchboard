@@ -1,0 +1,270 @@
+import { z } from 'zod';
+import {
+  b64Utf8,
+  b64urlDecodeUtf8,
+  b64urlEncodeUtf8,
+  decodeEntities,
+  htmlToText,
+  truncate,
+  untrusted,
+} from '../../text.ts';
+import { type CallCtx, ToolError, tool } from '../kit.ts';
+
+const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
+
+interface Header {
+  name: string;
+  value: string;
+}
+interface Part {
+  mimeType?: string;
+  filename?: string;
+  headers?: Header[];
+  body?: { data?: string; size?: number; attachmentId?: string };
+  parts?: Part[];
+}
+interface Message {
+  id: string;
+  threadId: string;
+  labelIds?: string[];
+  snippet?: string;
+  internalDate?: string;
+  payload?: Part;
+}
+
+const header = (m: Message | Part | undefined, name: string) => {
+  const headers = (m && 'payload' in m ? m.payload?.headers : (m as Part | undefined)?.headers) ?? [];
+  return headers.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
+};
+
+const maxChars = z
+  .number()
+  .int()
+  .min(500)
+  .max(200_000)
+  .default(20_000)
+  .describe('Cut the text after this many characters.');
+
+/** Walks a MIME tree: prefers text/plain, falls back to HTML, and collects attachment names. */
+export function messageBody(payload: Part | undefined): { text: string; attachments: string[] } {
+  let plain = '';
+  let html = '';
+  const attachments: string[] = [];
+  const walk = (p: Part) => {
+    if (p.filename && (p.body?.attachmentId || p.body?.size)) {
+      attachments.push(p.filename);
+      return;
+    }
+    const data = p.body?.data;
+    if (data && p.mimeType === 'text/plain' && !plain) plain = b64urlDecodeUtf8(data);
+    if (data && p.mimeType === 'text/html' && !html) html = b64urlDecodeUtf8(data);
+    for (const c of p.parts ?? []) walk(c);
+  };
+  if (payload) walk(payload);
+  return { text: (plain || htmlToText(html)).replace(/\r\n/g, '\n').trim(), attachments };
+}
+
+function summary(m: Message) {
+  return {
+    id: m.id,
+    thread_id: m.threadId,
+    from: header(m, 'From'),
+    to: header(m, 'To'),
+    subject: header(m, 'Subject'),
+    date: header(m, 'Date'),
+    unread: m.labelIds?.includes('UNREAD') ?? false,
+  };
+}
+
+function readable(m: Message, max: number) {
+  const { text, attachments } = messageBody(m.payload);
+  return {
+    ...summary(m),
+    cc: header(m, 'Cc') || undefined,
+    labels: m.labelIds,
+    attachments,
+    body: untrusted(truncate(text, max)),
+  };
+}
+
+const NO_CRLF = /^[^\r\n]*$/;
+const USEFUL_SYSTEM_LABELS = new Set([
+  'INBOX',
+  'SENT',
+  'DRAFT',
+  'STARRED',
+  'IMPORTANT',
+  'UNREAD',
+  'SPAM',
+  'TRASH',
+]);
+
+export const gmailTools = [
+  tool({
+    name: 'gmail_search',
+    description:
+      'Searches Gmail with Gmail query syntax (from:, to:, subject:, after:2025/10/01, has:attachment, is:unread, label:). Returns id, sender, subject, date and snippet for each message.',
+    kind: 'read',
+    allAccounts: true,
+    input: z.object({
+      query: z.string().describe('Gmail search query, e.g. "invoice after:2025/10/01".'),
+      // Each result costs one request, and Workers' free plan allows 50 per call (across all accounts).
+      max_results: z.number().int().min(1).max(20).default(10),
+      cursor: z.string().optional().describe('next_cursor from a previous call.'),
+    }),
+    async run(ctx, { query, max_results, cursor }) {
+      const q = new URLSearchParams({ q: query, maxResults: String(max_results) });
+      if (cursor) q.set('pageToken', cursor);
+      const list = await ctx.api<{ messages?: { id: string }[]; nextPageToken?: string }>(
+        `${API}/messages?${q}`,
+      );
+      const meta =
+        'format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date';
+      const messages = await Promise.all(
+        (list.messages ?? []).map((m) => ctx.api<Message>(`${API}/messages/${m.id}?${meta}`)),
+      );
+      return {
+        messages: messages.map((m) => ({
+          ...summary(m),
+          snippet: untrusted(decodeEntities(m.snippet ?? '')),
+        })),
+        next_cursor: list.nextPageToken,
+      };
+    },
+  }),
+
+  tool({
+    name: 'gmail_read_message',
+    description: 'Reads one Gmail message as plain text, with its headers and attachment names.',
+    kind: 'read',
+    input: z.object({ message_id: z.string().min(1), max_chars: maxChars }),
+    async run(ctx, { message_id, max_chars }) {
+      const m = await ctx.api<Message>(`${API}/messages/${encodeURIComponent(message_id)}?format=full`);
+      return readable(m, max_chars);
+    },
+  }),
+
+  tool({
+    name: 'gmail_read_thread',
+    description: 'Reads a whole Gmail thread in order, oldest first, as plain text.',
+    kind: 'read',
+    input: z.object({ thread_id: z.string().min(1), max_chars: maxChars }),
+    async run(ctx, { thread_id, max_chars }) {
+      const t = await ctx.api<{ id: string; messages?: Message[] }>(
+        `${API}/threads/${encodeURIComponent(thread_id)}?format=full`,
+      );
+      const messages = t.messages ?? [];
+      const each = Math.max(500, Math.floor(max_chars / Math.max(messages.length, 1)));
+      return { thread_id: t.id, messages: messages.map((m) => readable(m, each)) };
+    },
+  }),
+
+  tool({
+    name: 'gmail_list_labels',
+    description: 'Lists Gmail labels, with total and unread counts for the inbox and your own labels.',
+    kind: 'read',
+    input: z.object({}),
+    async run(ctx) {
+      const all =
+        (await ctx.api<{ labels?: { id: string; name: string; type: string }[] }>(`${API}/labels`)).labels ??
+        [];
+      const labels = all.filter((l) => l.type === 'user' || USEFUL_SYSTEM_LABELS.has(l.id));
+      // Counts need one request per label, so only the inbox and the first 25 of your own labels get them.
+      const counted = labels.filter((l) => l.id === 'INBOX' || l.type === 'user').slice(0, 26);
+      const details = await Promise.all(
+        counted.map((l) =>
+          ctx.api<{ id: string; messagesTotal?: number; messagesUnread?: number }>(
+            `${API}/labels/${encodeURIComponent(l.id)}`,
+          ),
+        ),
+      );
+      const byId = new Map(details.map((d) => [d.id, d]));
+      return {
+        labels: labels.map((l) => ({
+          id: l.id,
+          name: l.name,
+          type: l.type,
+          total: byId.get(l.id)?.messagesTotal,
+          unread: byId.get(l.id)?.messagesUnread,
+        })),
+      };
+    },
+  }),
+
+  tool({
+    name: 'gmail_create_draft',
+    description:
+      'Creates a Gmail draft, or a reply draft in an existing thread when reply_to_message_id is set. Never sends anything: the draft waits in Drafts for the owner to review and send.',
+    kind: 'draft',
+    input: z.object({
+      to: z
+        .string()
+        .regex(NO_CRLF)
+        .optional()
+        .describe('Recipients, comma-separated. For a reply, defaults to the sender.'),
+      cc: z.string().regex(NO_CRLF).optional(),
+      subject: z
+        .string()
+        .regex(NO_CRLF)
+        .optional()
+        .describe('For a reply, defaults to "Re: <original subject>".'),
+      body: z.string().describe('Plain-text body.'),
+      reply_to_message_id: z.string().optional().describe('Gmail message id to reply to.'),
+    }),
+    async run(ctx, input) {
+      return createDraft(ctx, input);
+    },
+  }),
+];
+
+async function createDraft(
+  ctx: CallCtx,
+  input: { to?: string; cc?: string; subject?: string; body: string; reply_to_message_id?: string },
+) {
+  let to = input.to;
+  let subject = input.subject;
+  let threadId: string | undefined;
+  const extra: string[] = [];
+  if (input.reply_to_message_id) {
+    const orig = await ctx.api<Message>(
+      `${API}/messages/${encodeURIComponent(input.reply_to_message_id)}?format=metadata&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=References`,
+    );
+    threadId = orig.threadId;
+    to ||= header(orig, 'Reply-To') || header(orig, 'From');
+    const s = header(orig, 'Subject');
+    subject ||= /^re:/i.test(s) ? s : `Re: ${s}`;
+    const msgId = header(orig, 'Message-ID');
+    if (msgId)
+      extra.push(
+        `In-Reply-To: ${msgId}`,
+        `References: ${[header(orig, 'References'), msgId].filter(Boolean).join(' ')}`,
+      );
+  }
+  if (!to) throw new ToolError('invalid_input', 'to is required unless reply_to_message_id is set');
+  const encodedSubject = `=?UTF-8?B?${b64Utf8(subject ?? '')}?=`;
+  const bodyB64 = b64Utf8(input.body).replace(/.{76}/g, '$&\r\n');
+  const mime = [
+    `To: ${to}`,
+    ...(input.cc ? [`Cc: ${input.cc}`] : []),
+    `Subject: ${encodedSubject}`,
+    ...extra,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    bodyB64,
+  ].join('\r\n');
+  const draft = await ctx.api<{ id: string; message: { id: string; threadId: string } }>(`${API}/drafts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: { raw: b64urlEncodeUtf8(mime), ...(threadId ? { threadId } : {}) } }),
+  });
+  return {
+    draft_id: draft.id,
+    message_id: draft.message.id,
+    thread_id: draft.message.threadId,
+    to,
+    subject,
+    note: 'Saved to Drafts. Nothing was sent.',
+  };
+}

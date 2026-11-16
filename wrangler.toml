@@ -1,0 +1,13 @@
+name = "switchboard"
+main = "src/runtime/worker.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "switchboard"
+database_id = "<your-d1-database-id>"
+migrations_dir = "migrations"
+
+[observability]
+enabled = true

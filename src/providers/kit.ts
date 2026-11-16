@@ -1,0 +1,244 @@
+// What every provider module builds on: the Provider and Tool shapes, errors, and the call context
+// that hands a tool a live token and a fetch helper.
+import type { z } from 'zod';
+import type { Env } from '../config.ts';
+import * as repo from '../db.ts';
+
+export type ErrorCode =
+  | 'account_not_found'
+  | 'needs_reauth'
+  | 'permission_disabled'
+  | 'rate_limited'
+  | 'upstream_error'
+  | 'invalid_input'
+  | 'not_supported';
+
+export class ToolError extends Error {
+  readonly code: ErrorCode;
+  constructor(code: ErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export interface ToolDef {
+  name: string;
+  description: string;
+  /** Inputs other than `account`, which Switchboard adds itself. */
+  input: z.ZodObject;
+  kind: 'read' | 'draft';
+  /** Accepts account: "all" and runs once per account. Never set on a tool that writes. */
+  allAccounts?: boolean;
+  run(ctx: CallCtx, input: Record<string, unknown>): Promise<unknown>;
+}
+
+/** Declares a tool with its input type inferred from the schema. */
+export function tool<S extends z.ZodObject>(t: {
+  name: string;
+  description: string;
+  input: S;
+  kind: 'read' | 'draft';
+  allAccounts?: boolean;
+  run(ctx: CallCtx, input: z.infer<S>): Promise<unknown>;
+}): ToolDef {
+  return t as unknown as ToolDef;
+}
+
+export interface OAuthSpec {
+  kind: 'oauth2';
+  authorizeUrl: string;
+  tokenUrl: string;
+  scopes: string[];
+  /** Slack names its user-token scopes `user_scope`. */
+  scopeParam?: string;
+  extraParams?: Record<string, string>;
+  pkce: boolean;
+  clientId(env: Env): string | undefined;
+  clientSecret(env: Env): string | undefined;
+  /** Turns a token-endpoint response into a credential. Throws ToolError on a refusal. */
+  parseToken(json: Record<string, unknown>, previous?: repo.Credential): repo.Credential;
+}
+
+export interface ApiKeySpec {
+  kind: 'api_key';
+  helpUrl: string;
+  keyPattern: RegExp;
+}
+
+export interface Provider {
+  id: string;
+  displayName: string;
+  auth: OAuthSpec | ApiKeySpec;
+  whoami(ctx: CallCtx): Promise<{ externalId: string; displayName: string }>;
+  tools: ToolDef[];
+}
+
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
+const inflight = new Map<string, Promise<repo.Credential>>();
+
+/** Runs one call against one account: hands out its token and refreshes it when needed. */
+export class CallCtx {
+  readonly env: Env;
+  readonly provider: Provider;
+  readonly account: Pick<repo.Account, 'id' | 'label'>;
+  private cred?: repo.Credential;
+
+  constructor(
+    env: Env,
+    provider: Provider,
+    account: Pick<repo.Account, 'id' | 'label'>,
+    cred?: repo.Credential,
+  ) {
+    this.env = env;
+    this.provider = provider;
+    this.account = account;
+    this.cred = cred;
+  }
+
+  async token(): Promise<string> {
+    this.cred ??= await repo.readCredential(this.env.db, this.env.keys, this.account.id);
+    if (!this.cred) throw new ToolError('needs_reauth', this.reauthMessage());
+    if (this.cred.api_key) return this.cred.api_key;
+    if (this.cred.expires_at && this.cred.expires_at - Date.now() < REFRESH_MARGIN_MS) await this.refresh();
+    if (!this.cred.access_token) throw new ToolError('needs_reauth', this.reauthMessage());
+    return this.cred.access_token;
+  }
+
+  /** Refreshes once per account at a time: within this instance through a shared promise, and
+   * across Worker instances through a lease row, so parallel calls never burn a rotating refresh token. */
+  async refresh(): Promise<void> {
+    const key = this.account.id;
+    let p = inflight.get(key);
+    if (!p) {
+      p = this.refreshWithLease().finally(() => inflight.delete(key));
+      inflight.set(key, p);
+    }
+    this.cred = await p;
+  }
+
+  private async refreshWithLease(): Promise<repo.Credential> {
+    const { env, account } = this;
+    const auth = this.provider.auth;
+    if (auth.kind !== 'oauth2') throw new ToolError('needs_reauth', this.reauthMessage());
+    const before = this.cred?.expires_at;
+    if (!(await repo.takeRefreshLease(env.db, account.id, 30_000))) {
+      // Another instance is refreshing: wait for its result.
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        const now = await repo.readCredential(env.db, env.keys, account.id);
+        if (now && now.expires_at !== before) return now;
+      }
+      throw new ToolError('upstream_error', 'Timed out waiting for a token refresh. Try again.');
+    }
+    try {
+      const current = (await repo.readCredential(env.db, env.keys, account.id)) ?? this.cred;
+      if (!current?.refresh_token) throw new ToolError('needs_reauth', this.reauthMessage());
+      const res = await env.fetch(auth.tokenUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: current.refresh_token,
+          client_id: auth.clientId(env) ?? '',
+          client_secret: auth.clientSecret(env) ?? '',
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      let next: repo.Credential;
+      try {
+        if (json.error === 'invalid_grant') throw new ToolError('needs_reauth', this.reauthMessage());
+        if (!res.ok) throw new ToolError('upstream_error', `Token refresh failed (HTTP ${res.status})`);
+        next = auth.parseToken(json, current);
+      } catch (e) {
+        if (e instanceof ToolError && e.code === 'needs_reauth') {
+          await repo.setAccountStatus(env.db, account.id, 'needs_reauth');
+        }
+        throw e;
+      }
+      await repo.updateCredential(env.db, env.keys, account.id, next);
+      return next;
+    } finally {
+      await repo.releaseRefreshLease(env.db, account.id);
+    }
+  }
+
+  reauthMessage(): string {
+    return `The ${this.provider.displayName} account "${this.account.label}" needs to be reconnected. Ask the owner to open Switchboard's admin page and click Reconnect.`;
+  }
+
+  async markNeedsReauth(): Promise<never> {
+    await repo.setAccountStatus(this.env.db, this.account.id, 'needs_reauth');
+    throw new ToolError('needs_reauth', this.reauthMessage());
+  }
+
+  /**
+   * Calls a provider API with this account's token. Retries a 429 once, refreshes and retries a 401
+   * once, and turns any other failure into a short ToolError.
+   */
+  async api<T = Record<string, unknown>>(
+    url: string,
+    init: RequestInit & { auth?: (token: string) => Record<string, string>; raw?: boolean } = {},
+  ): Promise<T> {
+    const { auth, raw, ...rest } = init;
+    for (let attempt = 0; ; attempt++) {
+      const token = await this.token();
+      const headers = new Headers(rest.headers);
+      for (const [k, v] of Object.entries(auth ? auth(token) : { Authorization: `Bearer ${token}` }))
+        headers.set(k, v);
+      const res = await this.env.fetch(url, { ...rest, headers });
+
+      if (res.status === 429) {
+        const wait = Number(res.headers.get('Retry-After') ?? '1');
+        if (attempt === 0 && wait <= 10) {
+          await new Promise((r) => setTimeout(r, Math.max(wait, 0.5) * 1000));
+          continue;
+        }
+        throw new ToolError(
+          'rate_limited',
+          `${this.provider.displayName} is rate limiting requests. Wait ${wait}s and try again.`,
+        );
+      }
+      if (res.status === 401) {
+        const auth2 = this.provider.auth;
+        if (attempt === 0 && auth2.kind === 'oauth2' && this.cred?.refresh_token) {
+          await this.refresh();
+          continue;
+        }
+        return this.markNeedsReauth();
+      }
+      if (res.status >= 500 && attempt === 0 && (rest.method ?? 'GET') === 'GET') continue; // often transient
+      if (!res.ok) {
+        const detail = errorDetail(await res.text().catch(() => ''));
+        const name = this.provider.displayName;
+        if (res.status === 400 || res.status === 404) {
+          throw new ToolError(
+            'invalid_input',
+            `${name} rejected the request (HTTP ${res.status}): ${detail}`,
+          );
+        }
+        if (res.status === 403) {
+          throw new ToolError('upstream_error', `${name} denied access (HTTP 403): ${detail}`);
+        }
+        throw new ToolError('upstream_error', `${name} returned HTTP ${res.status}: ${detail}`);
+      }
+      return (raw ? await res.text() : await res.json()) as T;
+    }
+  }
+}
+
+/** Pulls the human-readable message out of an API error body. */
+function errorDetail(body: string): string {
+  try {
+    const j = JSON.parse(body) as {
+      error?: { message?: string } | string;
+      message?: string;
+      error_description?: string;
+    };
+    const msg =
+      typeof j.error === 'object' ? j.error?.message : (j.error_description ?? j.message ?? j.error);
+    if (msg) return String(msg).slice(0, 300);
+  } catch {
+    // not JSON
+  }
+  return body.replace(/\s+/g, ' ').slice(0, 300) || 'no details';
+}
