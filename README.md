@@ -23,7 +23,7 @@ Claude never sees your app tokens: they stay encrypted inside Switchboard.
 | Calendar | `calendar_list_calendars`, `calendar_list_events`, `calendar_free_busy` |
 | Slack | `slack_search`, `slack_list_channels`, `slack_read_channel`, `slack_read_thread`, `slack_prepare_message` |
 | Notion | `notion_search`, `notion_read_page`, `notion_query_database` |
-| Linear | `linear_search_issues`, `linear_get_issue` |
+| Linear | `linear_search_issues`, `linear_get_issue`, `linear_get_image` (shows an image attached to an issue, up to 2 MB) |
 
 Everything is read-only except `gmail_create_draft`, which saves a draft and never sends. An app's tools appear only once one of its accounts is connected.
 

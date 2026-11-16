@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Env } from './config.ts';
 import * as repo from './db.ts';
 import { PROVIDERS } from './providers/index.ts';
-import { CallCtx, type Provider, type ToolDef, ToolError } from './providers/kit.ts';
+import { CallCtx, ImageResult, type Provider, type ToolDef, ToolError } from './providers/kit.ts';
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const SERVER_INFO = { name: 'switchboard', title: 'Switchboard', version: '0.1.0' };
@@ -216,6 +216,14 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       error_code: null,
       duration_ms: Date.now() - started,
     });
+    if (out instanceof ImageResult) {
+      return {
+        content: [
+          { type: 'image', data: out.data, mimeType: out.mimeType },
+          text({ account: a.label, ...out.about }),
+        ],
+      };
+    }
     return { content: [text({ account: a.label, ...(out as object) })] };
   } catch (e) {
     const err = asToolError(e);

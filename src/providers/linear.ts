@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { truncate, untrusted } from '../text.ts';
-import { type CallCtx, type Provider, ToolError, tool } from './kit.ts';
+import { type CallCtx, ImageResult, type Provider, ToolError, tool } from './kit.ts';
 
 async function gql<T>(ctx: CallCtx, query: string, variables: Record<string, unknown> = {}): Promise<T> {
   let r: { data?: T; errors?: { message: string; extensions?: { type?: string; code?: string } }[] };
@@ -35,6 +35,10 @@ async function gql<T>(ctx: CallCtx, query: string, variables: Record<string, unk
   }
   return r.data as T;
 }
+
+const MAX_IMAGE_BYTES = 2_000_000;
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const UPLOAD_LINK = /https:\/\/uploads\.linear\.app\/[^\s)"'<>\]]+/g;
 
 const ISSUE_FIELDS = `id identifier title url priorityLabel updatedAt
   state { name type } team { key name } assignee { name email }`;
@@ -178,9 +182,62 @@ export const linearProvider: Provider = {
           parent: x.parent?.identifier,
           labels: x.labels.nodes.map((l) => l.name),
           links: x.attachments.nodes,
+          uploads: [
+            ...new Set(
+              [x.description ?? '', comments, ...x.attachments.nodes.map((n) => n.url)]
+                .join('\n')
+                .match(UPLOAD_LINK),
+            ),
+          ],
           description: untrusted(truncate(x.description ?? '', i.max_chars)),
           comments: comments ? untrusted(truncate(comments, i.max_chars)) : undefined,
         };
+      },
+    }),
+    tool({
+      name: 'linear_get_image',
+      description:
+        'Shows you an image from a Linear issue: pass a link from the `uploads` list of linear_get_issue. PNG, JPEG, GIF or WebP, up to 2 MB.',
+      kind: 'read',
+      input: z.object({
+        url: z.string().describe('An https://uploads.linear.app/... link.'),
+      }),
+      async run(ctx, i) {
+        const u = URL.parse(i.url);
+        // The key goes only to Linear's own file host.
+        if (u?.protocol !== 'https:' || u.hostname !== 'uploads.linear.app')
+          throw new ToolError('invalid_input', 'Only https://uploads.linear.app links can be fetched.');
+        const res = await ctx
+          .api<Response>(u.href, {
+            as: 'response',
+            auth: (key) => ({ Authorization: key }),
+            reauthOn401: false,
+          })
+          .catch((e: unknown) => {
+            if (e instanceof ToolError && /HTTP 40[13]/.test(e.message))
+              throw new ToolError(
+                'invalid_input',
+                'Linear would not return that file with this account. Is the issue in another workspace?',
+              );
+            throw e;
+          });
+        const type = (res.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+        const tooBig = () =>
+          new ToolError('not_supported', `The image is over 2 MB. Open it in Linear instead: ${u.href}`);
+        if (!IMAGE_TYPES.has(type)) {
+          await res.body?.cancel();
+          throw new ToolError(
+            'not_supported',
+            `That file is ${type || 'not an image'}. Open it in Linear: ${u.href}`,
+          );
+        }
+        if (Number(res.headers.get('content-length') ?? 0) > MAX_IMAGE_BYTES) {
+          await res.body?.cancel();
+          throw tooBig();
+        }
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.length > MAX_IMAGE_BYTES) throw tooBig();
+        return new ImageResult(bytes, type, { url: u.href, type, bytes: bytes.length });
       },
     }),
   ],

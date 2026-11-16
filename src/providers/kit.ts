@@ -32,6 +32,18 @@ export interface ToolDef {
   run(ctx: CallCtx, input: Record<string, unknown>): Promise<unknown>;
 }
 
+/** A tool result that is a picture. `callTool` sends it to Claude as MCP image content. */
+export class ImageResult {
+  readonly data: string;
+  readonly mimeType: string;
+  readonly about: Record<string, unknown>;
+  constructor(bytes: Uint8Array, mimeType: string, about: Record<string, unknown>) {
+    this.data = bytes.toBase64();
+    this.mimeType = mimeType;
+    this.about = about;
+  }
+}
+
 /** Declares a tool with its input type inferred from the schema. */
 export function tool<S extends z.ZodObject>(t: {
   name: string;
@@ -177,9 +189,14 @@ export class CallCtx {
    */
   async api<T = Record<string, unknown>>(
     url: string,
-    init: RequestInit & { auth?: (token: string) => Record<string, string>; raw?: boolean } = {},
+    init: RequestInit & {
+      auth?: (token: string) => Record<string, string>;
+      as?: 'json' | 'text' | 'response';
+      /** False where a 401 can mean "not yours" rather than a dead credential, such as a file link. */
+      reauthOn401?: boolean;
+    } = {},
   ): Promise<T> {
-    const { auth, raw, ...rest } = init;
+    const { auth, as = 'json', reauthOn401 = true, ...rest } = init;
     for (let attempt = 0; ; attempt++) {
       const token = await this.token();
       const headers = new Headers(rest.headers);
@@ -204,7 +221,7 @@ export class CallCtx {
           await this.refresh();
           continue;
         }
-        return this.markNeedsReauth();
+        if (reauthOn401) return this.markNeedsReauth();
       }
       if (res.status >= 500 && attempt === 0 && (rest.method ?? 'GET') === 'GET') continue; // often transient
       if (!res.ok) {
@@ -221,7 +238,7 @@ export class CallCtx {
         }
         throw new ToolError('upstream_error', `${name} returned HTTP ${res.status}: ${detail}`);
       }
-      return (raw ? await res.text() : await res.json()) as T;
+      return (as === 'response' ? res : as === 'text' ? await res.text() : await res.json()) as T;
     }
   }
 }

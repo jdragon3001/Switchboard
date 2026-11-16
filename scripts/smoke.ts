@@ -58,7 +58,9 @@ const tools = await rpc('tools/list');
 console.info('tools →', tools.result?.tools?.map((t: { name: string }) => t.name).join(', '));
 for (const call of JSON.parse(process.env.SMOKE_CALLS ?? '[["list_accounts",{}]]') as [string, object][]) {
   const r = await rpc('tools/call', { name: call[0], arguments: call[1] });
-  console.info(`${call[0]} →`, (r.result?.isError ? 'ERROR ' : '') + String(r.result?.content?.[0]?.text).slice(0, Number(process.env.SMOKE_MAX ?? 1500)));
+  const parts = (r.result?.content ?? []) as { type: string; text?: string; data?: string; mimeType?: string }[];
+  const shown = parts.map((p) => (p.type === 'image' ? `[image ${p.mimeType}, ${p.data?.length} base64 chars]` : p.text));
+  console.info(`${call[0]} →`, (r.result?.isError ? 'ERROR ' : '') + shown.join(' ').slice(0, Number(process.env.SMOKE_MAX ?? 1500)));
 }
 const refreshed = await (
   await post('/token', { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: client.client_id })

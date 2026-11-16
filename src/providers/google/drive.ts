@@ -114,12 +114,12 @@ export const driveTools = [
       let text: string;
       if (exportAs) {
         text = await ctx.api<string>(`${API}/${id}/export?mimeType=${encodeURIComponent(exportAs)}`, {
-          raw: true,
+          as: 'text',
         });
       } else if (/^text\/|^application\/(json|xml|csv)/.test(f.mimeType) || TEXT_EXT.test(f.name)) {
         if (Number(f.size ?? 0) > 5_000_000)
           throw new ToolError('not_supported', 'The file is over 5 MB. Open it in Drive instead.');
-        text = await ctx.api<string>(`${API}/${id}?alt=media&supportsAllDrives=true`, { raw: true });
+        text = await ctx.api<string>(`${API}/${id}?alt=media&supportsAllDrives=true`, { as: 'text' });
       } else {
         throw new ToolError(
           'not_supported',
