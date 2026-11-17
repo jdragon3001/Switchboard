@@ -120,7 +120,7 @@ Connects a Notion workspace with a personal access token: a key that reads every
 6. On Switchboard's Accounts page, type a name in the Notion card, such as the workspace's name, paste the token, and click **Add Notion**.
 
 - The token sees what you see: every page you can open in that workspace, and nothing you can't. Switchboard only reads Notion, but the token itself could also edit, so keep it as private as a password.
-- The token expires on the date you chose. Switchboard then marks the account **Needs reconnect**: make a new token, remove the account under **More**, and add it again.
+- The token expires on the date you chose. Switchboard then marks the account **Needs reconnect**: make a new token, remove the account from its **•••** menu (hover the account to see it), and add it again.
 - Want Claude to see only some pages? Use a connection instead: at [developer connections](https://app.notion.com/developers/connections), click **New connection**, tick only **Read content**, pick the pages under **Content access**, and paste its **API token** here.
 
 ### If something goes wrong

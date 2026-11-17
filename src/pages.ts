@@ -5,106 +5,199 @@ import type { Guide, Section } from './guides.ts';
 
 type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
-export function layout(title: string, body: Html) {
+const CSS = `
+:root { color-scheme: light dark;
+  --bg:#fbfbfc; --side:#f4f4f6; --panel:#ffffff; --hover:#f3f3f5; --line:#e6e6ea; --line-strong:#d6d6dc;
+  --fg:#1b1b1f; --muted:#6b6f76; --faint:#9ca0a8;
+  --accent:#5e6ad2; --accent-hover:#6b76d9; --on-accent:#ffffff;
+  --ok:#2f9e6b; --bad:#d64545; --bad-soft:rgba(214,69,69,.08); --ok-soft:rgba(47,158,107,.08);
+  --shadow:0 8px 28px rgba(0,0,0,.12), 0 0 0 1px var(--line); }
+@media (prefers-color-scheme: dark) { :root {
+  --bg:#0f1011; --side:#0b0c0d; --panel:#151618; --hover:#1c1d20; --line:#232428; --line-strong:#2e3035;
+  --fg:#f7f8f8; --muted:#8a8f98; --faint:#5f636b;
+  --accent:#5e6ad2; --accent-hover:#6e79d6; --on-accent:#ffffff;
+  --ok:#4cb782; --bad:#eb5757; --bad-soft:rgba(235,87,87,.1); --ok-soft:rgba(76,183,130,.1);
+  --shadow:0 12px 32px rgba(0,0,0,.5), 0 0 0 1px var(--line-strong); } }
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--bg); color:var(--fg); }
+body { font:14px/1.5 "Inter var", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing:antialiased; letter-spacing:-0.006em; }
+a { color:inherit; }
+code, pre { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+code { font-size:12.5px; background:var(--hover); border:1px solid var(--line); padding:0 5px; border-radius:4px; overflow-wrap:anywhere; }
+pre { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; overflow-x:auto; font-size:12.5px; line-height:1.55; margin:10px 0 0; }
+pre code { background:none; border:0; padding:0; }
+h1 { font-size:20px; font-weight:600; letter-spacing:-0.015em; margin:0; }
+h2 { font-size:13px; font-weight:500; color:var(--muted); margin:0; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:5px; }
+
+/* Shell: a sidebar and the page. */
+.shell { display:grid; grid-template-columns:220px 1fr; min-height:100vh; }
+aside { background:var(--side); border-right:1px solid var(--line); padding:14px 10px; display:flex; flex-direction:column; gap:2px; position:sticky; top:0; height:100vh; }
+.brand { display:flex; align-items:center; gap:9px; font-weight:600; font-size:14px; padding:6px 8px 16px; }
+.mark { width:20px; height:20px; border-radius:6px; background:linear-gradient(135deg, #7c87e8, #4f5bc4); display:grid; place-items:center; flex:none; }
+.mark::after { content:""; width:8px; height:8px; border-radius:2px; background:#fff; opacity:.92; }
+aside nav a { display:flex; align-items:center; gap:9px; padding:6px 8px; border-radius:6px; color:var(--muted); text-decoration:none; font-size:13.5px; font-weight:500; }
+aside nav a:hover { background:var(--hover); color:var(--fg); }
+aside nav a[aria-current] { background:var(--hover); color:var(--fg); }
+aside nav svg { width:15px; height:15px; flex:none; }
+aside form { margin-top:auto; }
+aside form button { width:100%; justify-content:flex-start; }
+.page { padding:40px 48px 80px; max-width:820px; width:100%; margin:0 auto; }
+.page-head { display:flex; align-items:baseline; gap:12px; margin-bottom:24px; flex-wrap:wrap; }
+.page-head p { margin:0; color:var(--muted); font-size:13px; }
+@media (max-width: 760px) {
+  .shell { grid-template-columns:1fr; }
+  aside { position:static; height:auto; flex-direction:row; align-items:center; padding:10px 16px; border-right:0; border-bottom:1px solid var(--line); }
+  .brand { padding:0; margin-right:auto; }
+  aside nav { display:flex; } aside form { margin:0; } aside form button { width:auto; }
+  .page { padding:24px 16px 64px; }
+}
+
+/* Standalone pages: sign-in, consent, messages. */
+.solo { max-width:400px; margin:12vh auto 0; padding:0 16px; }
+.solo .brand { justify-content:center; padding:0 0 22px; font-size:15px; }
+.solo h1 { font-size:18px; text-align:center; margin-bottom:6px; }
+.solo .sub { text-align:center; color:var(--muted); font-size:13px; margin:0 0 20px; }
+.solo .panel { padding:20px; display:grid; gap:12px; }
+.solo .panel p { margin:0; }
+.solo form { display:grid; gap:10px; }
+.solo .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.solo button { justify-content:center; }
+
+/* Panels and rows. */
+.panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+.group { margin-bottom:28px; }
+.group-head { display:flex; align-items:center; gap:10px; margin:0 0 8px; padding:0 2px; }
+.group-head h2 { color:var(--fg); font-size:13.5px; font-weight:600; }
+.group-head .count { color:var(--faint); font-size:13px; }
+.group-head .guide-link { margin-left:auto; color:var(--muted); font-size:12.5px; text-decoration:none; }
+.group-head .guide-link:hover { color:var(--fg); }
+.logo { width:18px; height:18px; border-radius:5px; color:#fff; font-size:10.5px; font-weight:700; display:grid; place-items:center; flex:none; }
+.row { display:flex; align-items:center; gap:12px; min-height:46px; padding:6px 8px 6px 14px; border-bottom:1px solid var(--line); }
+.list > .row:hover { background:var(--hover); }
+.list > .row:first-child { border-radius:10px 10px 0 0; }
+.row .name { font-weight:500; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:40%; }
+.row .sub { color:var(--muted); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0; }
+.status { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:12.5px; white-space:nowrap; }
+.status::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--ok); }
+.status.bad { color:var(--bad); } .status.bad::before { background:var(--bad); }
+.actions { display:flex; gap:2px; align-items:center; }
+@media (hover:hover) { .list > .row .actions { opacity:0; transition:opacity .12s; } .list > .row:hover .actions, .list > .row:focus-within .actions, .list > .row .actions:has(details[open]) { opacity:1; } }
+.empty { padding:14px; color:var(--faint); font-size:13px; border-bottom:1px solid var(--line); }
+.add { padding:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.add form { display:flex; gap:6px; flex:1; flex-wrap:wrap; margin:0; }
+.add input { flex:1; min-width:140px; background:transparent; border-color:var(--line); }
+.add input:hover { border-color:var(--line-strong); }
+.hint { color:var(--muted); font-size:12.5px; margin:0; padding:2px 6px 2px; width:100%; }
+.hint a { color:var(--fg); }
+.connector { display:flex; align-items:center; gap:12px; padding:10px 14px; margin-bottom:32px; flex-wrap:wrap; }
+.connector span { color:var(--muted); font-size:13px; }
+.connector code { flex:1; min-width:0; background:none; border:0; font-size:13px; padding:0; color:var(--fg); }
+.flash { font-size:13px; padding:9px 12px; border-radius:8px; margin-bottom:20px; background:var(--ok-soft); color:var(--ok); }
+.flash.bad { background:var(--bad-soft); color:var(--bad); }
+.danger-zone { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 10px 10px 14px; flex-wrap:wrap; }
+.danger-zone span { color:var(--muted); font-size:13px; }
+.muted { color:var(--muted); font-size:13px; } .bad { color:var(--bad); } .ok { color:var(--ok); }
+
+/* Menus. */
+details.more { position:relative; }
+details.more > summary { list-style:none; } details.more > summary::-webkit-details-marker { display:none; }
+details.more[open] > .menu { position:absolute; right:0; top:calc(100% + 4px); z-index:5; background:var(--panel); border-radius:10px; padding:10px; width:min(290px, 85vw); box-shadow:var(--shadow); display:grid; gap:8px; }
+.menu form { display:flex; gap:6px; margin:0; } .menu input { flex:1; min-width:0; }
+.menu .danger { width:100%; }
+
+/* Controls. */
+input[type=text], input[type=password] { font:inherit; font-size:13.5px; height:32px; padding:0 10px; border:1px solid var(--line-strong); border-radius:7px; background:var(--bg); color:var(--fg); min-width:0; transition:border-color .12s; }
+input::placeholder { color:var(--faint); }
+input:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(94,106,210,.18); }
+button, summary.btn { font:inherit; font-size:13px; font-weight:500; height:30px; display:inline-flex; align-items:center; gap:6px; padding:0 11px; border-radius:7px; border:1px solid var(--line-strong); background:var(--panel); color:var(--fg); cursor:pointer; white-space:nowrap; transition:background .12s, border-color .12s; }
+button:hover, summary.btn:hover { background:var(--hover); }
+button.primary { background:var(--accent); border-color:transparent; color:var(--on-accent); height:32px; }
+button.primary:hover { background:var(--accent-hover); }
+button.ghost, summary.btn.ghost { border-color:transparent; background:none; color:var(--muted); height:28px; padding:0 8px; }
+button.ghost:hover, summary.btn.ghost:hover { background:var(--line); color:var(--fg); }
+button.danger { color:var(--bad); }
+button.danger:hover { background:var(--bad-soft); }
+
+/* Tables. */
+.table-wrap { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+th, td { text-align:left; padding:9px 14px; border-bottom:1px solid var(--line); white-space:nowrap; }
+tr:last-child td { border-bottom:0; }
+th { color:var(--faint); font-weight:500; font-size:12px; }
+td.num { color:var(--muted); font-variant-numeric:tabular-nums; }
+.foot { color:var(--faint); font-size:12.5px; margin:10px 2px 0; }
+
+/* Guides. */
+.back { display:inline-flex; color:var(--muted); font-size:13px; text-decoration:none; margin-bottom:14px; }
+.back:hover { color:var(--fg); }
+.lead { color:var(--muted); font-size:14px; margin:6px 0 28px; max-width:640px; }
+.guide { padding:18px 20px; margin-bottom:16px; }
+.guide h3 { font-size:14px; font-weight:600; margin:0 0 14px; }
+.guide ol { margin:0; padding:0; list-style:none; counter-reset:step; }
+.guide ol > li { counter-increment:step; position:relative; padding-left:34px; margin-bottom:14px; }
+.guide ol > li:last-child { margin-bottom:0; }
+.guide ol > li::before { content:counter(step); position:absolute; left:0; top:1px; width:22px; height:22px; border-radius:50%; background:var(--hover); border:1px solid var(--line); color:var(--muted); font-size:11.5px; font-weight:600; display:grid; place-items:center; }
+.guide ul { margin:0; padding-left:18px; } .guide ul li { margin-bottom:6px; color:var(--muted); }
+.guide dl { margin:0; } .guide dt { font-weight:500; margin-top:14px; } .guide dt:first-child { margin-top:0; } .guide dd { margin:3px 0 0; color:var(--muted); }
+.guide a { color:var(--accent); text-decoration:none; } .guide a:hover { text-decoration:underline; }
+`;
+
+/** A whole page. With `nav`, the page sits beside the admin sidebar; without it, it is a small centred card. */
+export function layout(title: string, body: Html, nav?: Html) {
   return html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} · Switchboard</title>
-<style>
-  :root { color-scheme: light dark;
-    --fg:#17171c; --bg:#f6f6f8; --card:#fff; --muted:#6b6b78; --line:#e6e6ec; --soft:#f1f1f5;
-    --accent:#3355d6; --accent-fg:#fff; --ok:#16794a; --ok-bg:#e7f6ee; --bad:#b42318; --bad-bg:#fdecea; }
-  @media (prefers-color-scheme: dark) { :root {
-    --fg:#ececf1; --bg:#111114; --card:#1a1a1f; --muted:#9a9aa8; --line:#2b2b33; --soft:#232329;
-    --accent:#7d9cff; --accent-fg:#0b0b10; --ok:#5fd394; --ok-bg:#15291f; --bad:#ff8a80; --bad-bg:#2f1716; } }
-  * { box-sizing: border-box; }
-  body { margin:0; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--fg); background:var(--bg); -webkit-font-smoothing: antialiased; }
-  main { max-width: 820px; margin: 0 auto; padding: 0 16px 72px; }
-  a { color: var(--accent); }
-  h1 { font-size: 24px; letter-spacing: -0.01em; margin: 28px 0 16px; }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 32px 0 10px; }
-  header.top { display:flex; align-items:center; gap:20px; padding:18px 0; border-bottom:1px solid var(--line); }
-  header.top .brand { font-weight:700; font-size:17px; letter-spacing:-0.01em; margin-right:auto; display:flex; align-items:center; gap:8px; }
-  header.top .brand i { width:22px; height:22px; border-radius:6px; background:var(--accent); display:inline-block; }
-  header.top nav { display:flex; gap:4px; }
-  header.top nav a { color:var(--muted); text-decoration:none; padding:6px 10px; border-radius:7px; font-size:14px; }
-  header.top nav a[aria-current] { color:var(--fg); background:var(--soft); }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin:12px 0; }
-  .flash { border-radius:10px; padding:12px 16px; margin:20px 0 0; background:var(--ok-bg); color:var(--ok); }
-  .flash.bad { background:var(--bad-bg); color:var(--bad); }
-  .connector { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  .connector code { flex:1; min-width:0; overflow-wrap:anywhere; background:var(--soft); padding:8px 12px; border-radius:8px; font-size:13px; }
-  .app { padding:0; }
-  .app-head { display:flex; align-items:center; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); }
-  .app-head h3 { margin:0; font-size:16px; }
-  .logo { width:30px; height:30px; border-radius:8px; color:#fff; font-weight:700; display:grid; place-items:center; font-size:15px; flex:none; }
-  .count { margin-left:auto; color:var(--muted); font-size:13px; }
-  .guide-link { font-size:13px; padding:4px 10px; border:1px solid var(--line); border-radius:7px; text-decoration:none; }
-  .acct { display:flex; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
-  .acct .who { flex:1; min-width:180px; }
-  .acct .label { font-weight:600; }
-  .acct .sub { color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
-  .pill { font-size:12px; padding:2px 9px; border-radius:99px; background:var(--ok-bg); color:var(--ok); white-space:nowrap; }
-  .pill.bad { background:var(--bad-bg); color:var(--bad); }
-  .actions { display:flex; gap:6px; align-items:center; }
-  .empty { padding:14px 18px; color:var(--muted); font-size:14px; border-bottom:1px solid var(--line); }
-  .add { padding:14px 18px; background:var(--soft); border-radius:0 0 11px 11px; }
-  .add form, form.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0; }
-  .add input { flex:1; min-width:140px; }
-  .hint { color:var(--muted); font-size:13px; margin:8px 0 0; }
-  details.more { position:relative; }
-  details.more > summary { list-style:none; }
-  details.more > summary::-webkit-details-marker { display:none; }
-  details.more[open] > .menu { position:absolute; right:0; top:calc(100% + 6px); z-index:5; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; width:min(300px, 85vw); box-shadow:0 8px 24px rgba(0,0,0,.12); display:grid; gap:10px; }
-  .menu form { display:flex; gap:6px; margin:0; } .menu input { flex:1; min-width:0; }
-  table { width:100%; border-collapse: collapse; } td, th { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); vertical-align: middle; font-size:14px; }
-  th { font-weight:600; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
-  .table-wrap { overflow-x:auto; }
-  input[type=text], input[type=password] { font:inherit; font-size:14px; padding:8px 11px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); min-width:0; }
-  input:focus-visible, button:focus-visible, summary:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-  button, summary.btn { font:inherit; font-size:14px; padding:7px 13px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; white-space:nowrap; }
-  button:hover, summary.btn:hover { background:var(--soft); }
-  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); font-weight:600; }
-  button.primary:hover { filter:brightness(1.08); background:var(--accent); }
-  button.danger { color:var(--bad); }
-  button.small, summary.btn.small { padding:5px 10px; font-size:13px; }
-  .muted { color:var(--muted); font-size:13px; } .bad { color:var(--bad); } .ok { color: var(--ok); }
-  .split { display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
-  code { font-size: 13px; background:var(--soft); padding:1px 5px; border-radius:5px; overflow-wrap:anywhere; }
-  pre { background:var(--soft); border-radius:8px; padding:12px 14px; overflow-x:auto; font-size:13px; line-height:1.45; margin:10px 0 0; }
-  pre code { background:none; padding:0; }
-  .guide ol { padding-left:22px; margin:0; } .guide li { margin:0 0 12px; padding-left:4px; } .guide li:last-child { margin-bottom:0; }
-  .guide h3 { font-size:16px; margin:0 0 12px; } .guide p.lead { font-size:16px; color:var(--muted); margin:0 0 8px; }
-  .guide dl { margin:0; } .guide dt { font-weight:600; margin-top:12px; } .guide dt:first-child { margin-top:0; } .guide dd { margin:2px 0 0; color:var(--muted); }
-  .guide ul { margin:0; padding-left:20px; } .guide ul li { margin-bottom:6px; }
-  .back { display:inline-block; margin-top:24px; font-size:14px; text-decoration:none; }
-</style>
+<style>${raw(CSS)}</style>
 </head>
-<body><main>${body}</main></body>
+<body>${
+    nav
+      ? html`<div class="shell">${nav}<main class="page">${body}</main></div>`
+      : html`<main class="solo"><div class="brand"><span class="mark"></span>Switchboard</div>${body}</main>`
+  }</body>
 </html>`;
+}
+
+const ICONS = {
+  accounts: raw(
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="12" height="11" rx="2.5"/><path d="M2 6.5h12"/></svg>',
+  ),
+  activity: raw(
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8h3l2-5 3 10 2-5h3"/></svg>',
+  ),
+};
+
+export function adminNav(current: 'accounts' | 'activity', csrf: string) {
+  const link = (href: string, name: string, key: typeof current) =>
+    html`<a href="${href}" ${current === key ? raw('aria-current="page"') : ''}>${ICONS[key]}${name}</a>`;
+  return html`<aside>
+  <div class="brand"><span class="mark"></span>Switchboard</div>
+  <nav>${link('/admin', 'Accounts', 'accounts')}${link('/admin/activity', 'Activity', 'activity')}</nav>
+  <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="ghost" type="submit">Sign out</button></form>
+</aside>`;
 }
 
 export function loginPage(returnTo: string, error?: string) {
   return layout(
     'Sign in',
-    html`<h1>Switchboard</h1>
-<div class="card">
-  <form method="post" action="/admin/login" class="row">
-    <input type="hidden" name="return_to" value="${returnTo}">
-    <input type="password" name="password" placeholder="Admin password" autocomplete="current-password" required autofocus style="flex:1">
-    <button class="primary" type="submit">Sign in</button>
-  </form>
+    html`<h1>Sign in</h1>
+<p class="sub">Enter your admin password.</p>
+<div class="panel"><form method="post" action="/admin/login">
+  <input type="hidden" name="return_to" value="${returnTo}">
+  <input type="password" name="password" placeholder="Admin password" aria-label="Admin password" autocomplete="current-password" required autofocus>
+  <button class="primary" type="submit">Continue</button>
   ${error ? html`<p class="bad">${error}</p>` : ''}
-</div>`,
+</form></div>`,
   );
 }
 
 export function messagePage(title: string, message: string, status: 'ok' | 'bad' = 'bad') {
   return layout(
     title,
-    html`<h1>${title}</h1><div class="card"><p class="${status}">${message}</p><p><a href="/admin">Back to Switchboard</a></p></div>`,
+    html`<h1>${title}</h1><p class="sub ${status}">${message}</p><p class="sub"><a href="/admin">Back to Switchboard</a></p>`,
   );
 }
 
@@ -118,38 +211,26 @@ export function consentPage(p: {
   return layout(
     'Allow access',
     html`<h1>Allow ${p.clientName} to use Switchboard?</h1>
-<div class="card">
-  <p>It will be able to call every Switchboard tool on every connected account.</p>
-  <p>After you allow it, you'll be sent to <strong>${p.redirectHost}</strong>.</p>
+<p class="sub">It will be able to call every Switchboard tool on every connected account.</p>
+<div class="panel">
+  <p class="muted">After you allow it, you'll be sent to <strong>${p.redirectHost}</strong>.</p>
   ${
     p.loopback
       ? html`<p class="bad">This app runs on your own computer (a localhost address). Only allow it if you just started this sign-in yourself, for example from Claude Code or the MCP Inspector.</p>`
       : ''
   }
-  <form method="post" action="/authorize" class="row">
+  <form method="post" action="/authorize" class="pair">
     <input type="hidden" name="csrf" value="${p.csrf}">
     ${Object.entries(p.params).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}
-    <button class="primary" type="submit" name="decision" value="allow">Allow</button>
     <button type="submit" name="decision" value="deny">Deny</button>
+    <button class="primary" type="submit" name="decision" value="allow">Allow</button>
   </form>
 </div>`,
   );
 }
 
 export function infoPage(title: string, body: Html) {
-  return layout(title, html`<h1>${title}</h1><div class="card">${body}</div>`);
-}
-
-export function adminHeader(current: 'accounts' | 'activity', csrf: string) {
-  const link = (href: string, name: string, key: typeof current) =>
-    current === key
-      ? html`<a href="${href}" aria-current="page">${name}</a>`
-      : html`<a href="${href}">${name}</a>`;
-  return html`<header class="top">
-  <span class="brand"><i></i>Switchboard</span>
-  <nav>${link('/admin', 'Accounts', 'accounts')}${link('/admin/activity', 'Activity', 'activity')}</nav>
-  <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="small" type="submit">Sign out</button></form>
-</header>`;
+  return layout(title, html`<h1>${title}</h1><div class="panel guide" style="margin-top:16px">${body}</div>`);
 }
 
 const esc = (t: string) =>
@@ -166,20 +247,20 @@ export function inlineMd(t: string) {
 }
 
 export function guidePage(appName: string, g: Guide, csrf: string) {
-  const section = (sec: Section) => html`<div class="card guide"><h3>${sec.title}</h3><ol>
+  const section = (sec: Section) => html`<div class="panel guide"><h3>${sec.title}</h3><ol>
 ${sec.steps.map((st) => html`<li>${inlineMd(st.text)}${st.code ? html`<pre><code>${st.code}</code></pre>` : ''}</li>`)}
 </ol></div>`;
   return layout(
     `${appName} setup`,
-    html`${adminHeader('accounts', csrf)}
-<a class="back" href="/admin">← Accounts</a>
+    html`<a class="back" href="/admin">← Accounts</a>
 <h1>Connect ${appName}</h1>
-<div class="guide"><p class="lead">${inlineMd(g.intro)}</p></div>
+<p class="lead">${inlineMd(g.intro)}</p>
 ${g.once ? section(g.once) : ''}
 ${section(g.each)}
-${g.notes?.length ? html`<div class="card guide"><h3>Good to know</h3><ul>${g.notes.map((n) => html`<li>${inlineMd(n)}</li>`)}</ul></div>` : ''}
-<div class="card guide"><h3>If something goes wrong</h3><dl>
+${g.notes?.length ? html`<div class="panel guide"><h3>Good to know</h3><ul>${g.notes.map((n) => html`<li>${inlineMd(n)}</li>`)}</ul></div>` : ''}
+<div class="panel guide"><h3>If something goes wrong</h3><dl>
 ${g.problems.map((x) => html`<dt>${inlineMd(x.problem)}</dt><dd>${inlineMd(x.fix)}</dd>`)}
 </dl></div>`,
+    adminNav('accounts', csrf),
   );
 }

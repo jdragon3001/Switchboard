@@ -6,7 +6,7 @@ import type { Env } from './config.ts';
 import { randomToken, sha256 } from './crypto.ts';
 import * as repo from './db.ts';
 import { guideFor, placeFor } from './guides.ts';
-import { adminHeader, guidePage, infoPage, layout, loginPage, messagePage } from './pages.ts';
+import { adminNav, guidePage, infoPage, layout, loginPage, messagePage } from './pages.ts';
 import { PROVIDERS, providerById } from './providers/index.ts';
 import { CallCtx, type OAuthSpec, type Provider, ToolError } from './providers/kit.ts';
 import {
@@ -97,18 +97,19 @@ export function adminRoutes(app: Hono<AppEnv>): void {
     return c.html(
       layout(
         'Activity',
-        html`${adminHeader('activity', await csrfToken(c.var.env, g.session))}
-<h1>Recent tool calls</h1>
-<div class="card"><div class="table-wrap"><table>
-<tr><th>Time (UTC)</th><th>Tool</th><th>Account</th><th>Result</th><th>ms</th></tr>
+        html`<div class="page-head"><h1>Activity</h1><p>Recent tool calls from Claude</p></div>
+<div class="panel"><div class="table-wrap"><table>
+<tr><th>Time (UTC)</th><th>Tool</th><th>Account</th><th>Result</th><th>Duration</th></tr>
 ${rows.map(
   (
     r,
-  ) => html`<tr><td>${new Date(r.ts).toISOString().replace('T', ' ').slice(0, 19)}</td><td><code>${r.tool}</code></td>
-<td>${r.label ? `${r.provider}:${r.label}` : '—'}</td><td><span class="pill ${r.ok ? '' : 'bad'}">${r.ok ? 'ok' : r.error_code}</span></td><td>${r.duration_ms}</td></tr>`,
+  ) => html`<tr><td class="num">${new Date(r.ts).toISOString().replace('T', ' ').slice(0, 19)}</td><td>${r.tool}</td>
+<td>${r.label ? `${r.provider} · ${r.label}` : html`<span class="muted">—</span>`}</td>
+<td><span class="status ${r.ok ? '' : 'bad'}">${r.ok ? 'OK' : r.error_code}</span></td><td class="num">${r.duration_ms} ms</td></tr>`,
 )}
-</table></div>
-<p class="hint">Only the tool, account, result and time are recorded, never what was searched or read.</p></div>`,
+</table></div></div>
+<p class="foot">Only the tool, account, result and time are recorded, never what was searched or read.</p>`,
+        adminNav('activity', await csrfToken(c.var.env, g.session)),
       ),
     );
   });
@@ -359,7 +360,7 @@ async function store(
 const LOGO: Record<string, [string, string]> = {
   google: ['G', '#4285f4'],
   slack: ['S', '#4a154b'],
-  notion: ['N', '#191919'],
+  notion: ['N', '#37352f'],
   linear: ['L', '#5e6ad2'],
 };
 
@@ -371,55 +372,57 @@ async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
     const mine = accounts.filter((a) => a.provider === p.id);
     const canOAuth = p.auth.kind === 'oauth2' && configured(env, p);
     const [letter, color] = LOGO[p.id] ?? [p.displayName.charAt(0), '#666'];
-    const row = (a: (typeof mine)[number]) => html`<div class="acct">
-  <div class="who"><div class="label">${a.label}</div><div class="sub">${a.display_name}</div></div>
-  <span class="pill ${a.status === 'active' ? '' : 'bad'}">${a.status === 'active' ? 'Active' : 'Needs reconnect'}</span>
+    const row = (a: (typeof mine)[number]) => html`<div class="row">
+  <span class="name">${a.label}</span><span class="sub">${a.display_name}</span>
   <div class="actions">
-    <form method="post" action="/admin/accounts/${a.id}/test">${csrfField}<button class="small" type="submit">Test</button></form>
+    <form method="post" action="/admin/accounts/${a.id}/test">${csrfField}<button class="ghost" type="submit">Test</button></form>
     ${
       canOAuth
-        ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}<input type="hidden" name="label" value="${a.label}"><button class="small" type="submit">Reconnect</button></form>`
+        ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}<input type="hidden" name="label" value="${a.label}"><button class="ghost" type="submit">Reconnect</button></form>`
         : ''
     }
-    <details class="more"><summary class="btn small" aria-label="More actions for ${a.label}">More</summary>
+    <details class="more"><summary class="btn ghost" aria-label="More actions for ${a.label}">•••</summary>
       <div class="menu">
         <form method="post" action="/admin/accounts/${a.id}/rename">${csrfField}
-          <input type="text" name="label" value="${a.label}" aria-label="New name" required maxlength="${LABEL_MAX}"><button class="small" type="submit">Rename</button></form>
-        <form method="post" action="/admin/accounts/${a.id}/remove">${csrfField}<button class="small danger" type="submit">Remove ${a.label}</button></form>
+          <input type="text" name="label" value="${a.label}" aria-label="New name" required maxlength="${LABEL_MAX}"><button type="submit">Rename</button></form>
+        <form method="post" action="/admin/accounts/${a.id}/remove">${csrfField}<button class="danger" type="submit">Remove ${a.label}</button></form>
       </div>
     </details>
   </div>
+  <span class="status ${a.status === 'active' ? '' : 'bad'}">${a.status === 'active' ? 'Active' : 'Needs reconnect'}</span>
 </div>`;
     const add =
       p.auth.kind === 'api_key'
         ? html`<form method="post" action="/admin/apikey/${p.id}">${csrfField}${labelInput}
-      <input type="password" name="key" placeholder="${p.displayName} key" required autocomplete="off" aria-label="${p.displayName} key">
-      <button class="primary" type="submit">Add ${p.displayName}</button></form>
-      <p class="hint">Not sure where to get a key? <a href="/admin/guide/${p.id}">Follow the setup guide</a>.</p>`
+      <input type="password" name="key" placeholder="Paste ${p.displayName} key" required autocomplete="off" aria-label="${p.displayName} key">
+      <button class="primary" type="submit">Add</button></form>`
         : canOAuth
           ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}${labelInput}
-      <button class="primary" type="submit">Connect ${p.displayName}</button></form>`
-          : html`<p class="hint" style="margin:0">${p.displayName} needs a one-time setup first. <a href="/admin/guide/${p.id}">Follow the setup guide</a>.</p>`;
-    return html`<section class="card app">
-  <div class="app-head"><span class="logo" style="background:${color}">${letter}</span><h3>${p.displayName}</h3>
-    <span class="count">${mine.length} ${mine.length === 1 ? 'account' : 'accounts'}</span>
-    <a class="guide-link" href="/admin/guide/${p.id}">Setup guide</a></div>
-  ${mine.length ? mine.map(row) : html`<div class="empty">No ${p.displayName} accounts yet.</div>`}
-  <div class="add">${add}</div>
+      <button class="primary" type="submit">Connect</button></form>`
+          : html`<p class="hint">${p.displayName} needs a one-time setup first. <a href="/admin/guide/${p.id}">Open the setup guide</a></p>`;
+    return html`<section class="group">
+  <div class="group-head"><span class="logo" style="background:${color}">${letter}</span><h2>${p.displayName}</h2>
+    <span class="count">${mine.length}</span>
+    <a class="guide-link" href="/admin/guide/${p.id}">Setup guide →</a></div>
+  <div class="panel list">
+    ${mine.length ? mine.map(row) : html`<div class="empty">No ${p.displayName} accounts yet.</div>`}
+    <div class="add">${add}</div>
+  </div>
 </section>`;
   };
   return layout(
     'Accounts',
-    html`${adminHeader('accounts', csrf)}
-${msg ? html`<div class="flash ${bad ? 'bad' : ''}" role="status">${msg}</div>` : ''}
-<h1>Accounts</h1>
-<div class="card connector"><span class="muted">Claude connector URL</span><code>${env.config.PUBLIC_URL}/mcp</code></div>
-<h2>Apps</h2>
+    html`${msg ? html`<div class="flash ${bad ? 'bad' : ''}" role="status">${msg}</div>` : ''}
+<div class="page-head"><h1>Accounts</h1><p>${accounts.length} connected</p></div>
+<div class="panel connector"><span>Claude connector URL</span><code>${env.config.PUBLIC_URL}/mcp</code></div>
 ${PROVIDERS.map(app)}
-<h2>Claude sign-ins</h2>
-<div class="card split">
-  <span class="muted">Signs Claude out everywhere. Claude asks you to sign in again next time.</span>
-  <form method="post" action="/admin/revoke-sessions">${csrfField}<button class="danger" type="submit">Revoke all Claude sessions</button></form>
+<div class="group">
+  <div class="group-head"><h2>Claude sign-ins</h2></div>
+  <div class="panel danger-zone">
+    <span>Signs Claude out everywhere. Claude asks you to sign in again next time.</span>
+    <form method="post" action="/admin/revoke-sessions">${csrfField}<button class="danger" type="submit">Revoke all sessions</button></form>
+  </div>
 </div>`,
+    adminNav('accounts', csrf),
   );
 }
