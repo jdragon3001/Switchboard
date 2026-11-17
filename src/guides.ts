@@ -222,48 +222,43 @@ export function guideFor(id: string, at: Place): Guide | undefined {
     case 'notion':
       return {
         intro:
-          'Connects a Notion workspace with a read-only key. You make a "connection" in Notion and choose exactly which pages Claude may read. Repeat for each workspace.',
+          'Connects a Notion workspace with a personal access token: a key that reads everything you can see in that workspace, including pages added later. There is nothing to share page by page. Repeat for each workspace.',
         each: {
           title: 'Connect each Notion workspace',
           steps: [
             s(
-              'In Notion, switch to the workspace you want, using the workspace menu at the bottom left. You must be a workspace owner.',
+              'In Notion, switch to the workspace you want, using the workspace menu at the bottom left. A token belongs to one workspace.',
             ),
             s(
-              "Open [Notion's developer connections](https://app.notion.com/developers/connections) and click **New connection**.",
+              'Open [Personal access tokens](https://www.notion.so/developers/tokens) and click **New token**.',
             ),
             s(
-              'Enter the name `Switchboard`, leave **API token** selected, and click **Create connection**. Check that **Installable in** on the next page shows the right workspace.',
+              'Name it `Switchboard` and tick **Notion API**. If Notion asks which workspace, pick the one you want.',
             ),
-            s(
-              'On the **Configuration** tab, under **Capabilities**, keep **Read content** ticked and untick **Update content** and **Insert content**. Under **User capabilities**, choose **Read user information without email addresses**, so Claude sees names in People fields. Changes save as you click.',
-            ),
-            s(
-              'Open the **Content access** tab, click **Edit access**, and choose the pages and databases Claude may read. Pages inside them are included. You can also share a page later from Notion: **•••** → **Connections** → **Add connection** → **Switchboard**.',
-            ),
-            s(
-              'Back on the **Configuration** tab, under **Integration token**, click the copy button beside **API token**. The token starts with `ntn_`.',
-            ),
+            s('Set **Expiration** to **1 year**, then click **Create token**.'),
+            s('Copy the token straight away. Notion shows it only once.'),
             s(
               "On Switchboard's Accounts page, type a name in the Notion card, such as the workspace's name, paste the token, and click **Add Notion**.",
             ),
           ],
         },
         notes: [
-          'Claude sees only the pages you chose in the **Content access** tab. A new top-level page needs adding there too.',
+          "The token sees what you see: every page you can open in that workspace, and nothing you can't. Switchboard only reads Notion, but the token itself could also edit, so keep it as private as a password.",
+          'The token expires on the date you chose. Switchboard then marks the account **Needs reconnect**: make a new token, remove the account under **More**, and add it again.',
+          'Want Claude to see only some pages? Use a connection instead: at [developer connections](https://app.notion.com/developers/connections), click **New connection**, tick only **Read content**, pick the pages under **Content access**, and paste its **API token** here.',
         ],
         problems: [
           {
-            problem: 'There is no **New connection** button',
-            fix: 'Only workspace owners can create connections. Ask an owner, or use a workspace you own.',
+            problem: 'There is no **New token** button, or **Notion API** cannot be ticked',
+            fix: 'Your workspace lets only its owners make tokens with Notion API access. Ask an owner, or use a workspace you own.',
+          },
+          {
+            problem: "Switchboard says Notion didn't accept the token",
+            fix: 'It was copied incompletely, has expired, or was revoked. Make a new token and add it again.',
           },
           {
             problem: 'Searches find nothing',
-            fix: "The connection can't see any pages yet. Add them in the **Content access** tab.",
-          },
-          {
-            problem: 'Switchboard says Notion rejected the key',
-            fix: 'The token was copied incompletely or was refreshed in Notion. Copy it again, remove the account in Switchboard, and add it again.',
+            fix: "You pasted a connection's API token, which sees only pages given to it. Use a personal access token instead.",
           },
         ],
       };
