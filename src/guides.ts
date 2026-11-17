@@ -118,7 +118,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
           title: 'Connect each Google account',
           steps: [
             s(
-              "On Switchboard's Accounts page, type a short label in the Google card, such as `work` or `personal`. Claude uses this name to pick the account. Click **Connect Google**.",
+              "On Switchboard's Accounts page, type a name for the account in the Google card, such as `Work` or `Personal`. Claude uses this name to pick the account. Click **Connect Google**.",
             ),
             s('Choose the Google account to connect.'),
             s(
@@ -187,7 +187,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
               'Before you start, sign in to the workspace at [slack.com](https://slack.com/signin) in this browser. Slack only offers workspaces you are signed in to.',
             ),
             s(
-              "On Switchboard's Accounts page, type a label in the Slack card, such as the workspace's name. Click **Connect Slack**.",
+              "On Switchboard's Accounts page, type a name in the Slack card, such as the workspace's name. Click **Connect Slack**.",
             ),
             s(
               'Under **Where do you want to use Switchboard?**, pick the workspace. Slack notes **App not approved by Slack**; that is expected, because the app is your own.',
@@ -245,7 +245,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
               'Back on the **Configuration** tab, under **Integration token**, click the copy button beside **API token**. The token starts with `ntn_`.',
             ),
             s(
-              "On Switchboard's Accounts page, type a label in the Notion card, such as the workspace's name, paste the token, and click **Add Notion**.",
+              "On Switchboard's Accounts page, type a name in the Notion card, such as the workspace's name, paste the token, and click **Add Notion**.",
             ),
           ],
         },
@@ -284,7 +284,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
             ),
             s('Copy the key straight away: Linear shows it only once. It starts with `lin_api_`.'),
             s(
-              "On Switchboard's Accounts page, type a label in the Linear card, such as the workspace's name, paste the key, and click **Add Linear**.",
+              "On Switchboard's Accounts page, type a name in the Linear card, such as the workspace's name, paste the key, and click **Add Linear**.",
             ),
           ],
         },

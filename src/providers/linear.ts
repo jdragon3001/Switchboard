@@ -70,7 +70,6 @@ export const linearProvider: Provider = {
   displayName: 'Linear',
   auth: {
     kind: 'api_key',
-    keyPattern: /^lin_api_[A-Za-z0-9]{20,}$/,
   },
   async whoami(ctx) {
     const d = await gql<{ viewer: { id: string; name: string }; organization: { id: string; name: string } }>(

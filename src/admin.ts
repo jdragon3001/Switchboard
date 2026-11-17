@@ -19,8 +19,18 @@ import {
   startSession,
 } from './session.ts';
 
-const LABEL = /^[a-z0-9][a-z0-9_-]{0,30}$/;
-const LABEL_HELP = 'Labels use lowercase letters, numbers, - and _, such as "work".';
+const LABEL_MAX = 40;
+const LABEL_HELP = `Give the account a name of up to ${LABEL_MAX} characters, other than "all".`;
+
+/** Names are free text. Claude picks an account by its name, so names are unique per app, ignoring case. */
+function cleanLabel(value: unknown): string | undefined {
+  const label = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const bad =
+    !label || label.length > LABEL_MAX || label.toLowerCase() === 'all' || [...label].some((ch) => ch < ' ');
+  return bad ? undefined : label;
+}
 const PENDING_TTL_MS = 10 * 60 * 1000;
 
 const callbackUrl = (env: Env, provider: string) => `${env.config.PUBLIC_URL}/callback/${provider}`;
@@ -120,10 +130,8 @@ ${rows.map(
     const p = providerById(c.req.param('provider'));
     if (!p || p.auth.kind !== 'oauth2' || !configured(env, p))
       return done(c, 'That app is not set up.', 'bad');
-    const label = String(g.form.label ?? '')
-      .trim()
-      .toLowerCase();
-    if (!LABEL.test(label) || label === 'all') return done(c, LABEL_HELP, 'bad');
+    const label = cleanLabel(g.form.label);
+    if (!label) return done(c, LABEL_HELP, 'bad');
     const state = randomToken();
     const verifier = randomToken(48);
     await repo.savePending(env.db, {
@@ -177,18 +185,20 @@ ${rows.map(
     const env = c.var.env;
     const p = providerById(c.req.param('provider'));
     if (!p || p.auth.kind !== 'api_key') return done(c, 'That app does not use API keys.');
-    const label = String(g.form.label ?? '')
-      .trim()
-      .toLowerCase();
+    const label = cleanLabel(g.form.label);
     const key = String(g.form.key ?? '').trim();
-    if (!LABEL.test(label) || label === 'all') return done(c, LABEL_HELP, 'bad');
-    if (!p.auth.keyPattern.test(key)) return done(c, `That doesn't look like a ${p.displayName} key.`);
+    if (!label) return done(c, LABEL_HELP, 'bad');
+    if (!key) return done(c, `Paste the ${p.displayName} key.`, 'bad');
     try {
       return done(c, await store(env, p, label, 'api_key', { api_key: key }, ''));
     } catch (e) {
+      const refused = e instanceof ToolError && e.code === 'needs_reauth';
       return done(
         c,
-        `Could not add the ${p.displayName} key: ${e instanceof ToolError ? e.message : 'unexpected error'}`,
+        refused
+          ? `${p.displayName} didn't accept that key. Check you copied all of it, from the right workspace.`
+          : `Could not add the ${p.displayName} key: ${e instanceof ToolError ? e.message : 'unexpected error'}`,
+        'bad',
       );
     }
   });
@@ -202,10 +212,8 @@ ${rows.map(
     if (!a || !p) return done(c, 'That account no longer exists.', 'bad');
     switch (c.req.param('action')) {
       case 'rename': {
-        const label = String(g.form.label ?? '')
-          .trim()
-          .toLowerCase();
-        if (!LABEL.test(label) || label === 'all') return done(c, LABEL_HELP, 'bad');
+        const label = cleanLabel(g.form.label);
+        if (!label) return done(c, LABEL_HELP, 'bad');
         const clash = await repo.findAccount(env.db, a.provider, label);
         if (clash && clash.id !== a.id)
           return done(c, `Another ${p.displayName} account is already labelled "${label}".`, 'bad');
@@ -358,7 +366,7 @@ const LOGO: Record<string, [string, string]> = {
 async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
   const accounts = await repo.listAccounts(env.db);
   const csrfField = html`<input type="hidden" name="csrf" value="${csrf}">`;
-  const labelInput = html`<input type="text" name="label" placeholder="Label, e.g. work" required pattern="[a-z0-9][a-z0-9_\\-]{0,30}" title="${LABEL_HELP}" autocomplete="off">`;
+  const labelInput = html`<input type="text" name="label" placeholder="Name, e.g. Work" required maxlength="${LABEL_MAX}" title="${LABEL_HELP}" autocomplete="off">`;
   const app = (p: Provider) => {
     const mine = accounts.filter((a) => a.provider === p.id);
     const canOAuth = p.auth.kind === 'oauth2' && configured(env, p);
@@ -376,7 +384,7 @@ async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
     <details class="more"><summary class="btn small" aria-label="More actions for ${a.label}">More</summary>
       <div class="menu">
         <form method="post" action="/admin/accounts/${a.id}/rename">${csrfField}
-          <input type="text" name="label" value="${a.label}" aria-label="New label" required pattern="[a-z0-9][a-z0-9_\\-]{0,30}"><button class="small" type="submit">Rename</button></form>
+          <input type="text" name="label" value="${a.label}" aria-label="New name" required maxlength="${LABEL_MAX}"><button class="small" type="submit">Rename</button></form>
         <form method="post" action="/admin/accounts/${a.id}/remove">${csrfField}<button class="small danger" type="submit">Remove ${a.label}</button></form>
       </div>
     </details>

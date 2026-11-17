@@ -73,7 +73,6 @@ export interface OAuthSpec {
 
 export interface ApiKeySpec {
   kind: 'api_key';
-  keyPattern: RegExp;
 }
 
 export interface Provider {

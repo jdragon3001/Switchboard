@@ -34,7 +34,7 @@ Connects Gmail, Google Drive and Google Calendar. You create one Google app once
 
 ### Connect each Google account
 
-1. On Switchboard's Accounts page, type a short label in the Google card, such as `work` or `personal`. Claude uses this name to pick the account. Click **Connect Google**.
+1. On Switchboard's Accounts page, type a name for the account in the Google card, such as `Work` or `Personal`. Claude uses this name to pick the account. Click **Connect Google**.
 2. Choose the Google account to connect.
 3. Google warns **Google hasn't verified this app**. That is expected: the app is your own. Click **Advanced**, then **Go to Switchboard (unsafe)**.
 4. On the permissions screen, tick **Select all**, then click **Continue**. Google lets you grant each permission separately, and a missing one makes some tools fail.
@@ -92,7 +92,7 @@ Connects any number of Slack workspaces. You create one Slack app once, from a r
 ### Connect each Slack workspace
 
 1. Before you start, sign in to the workspace at [slack.com](https://slack.com/signin) in this browser. Slack only offers workspaces you are signed in to.
-2. On Switchboard's Accounts page, type a label in the Slack card, such as the workspace's name. Click **Connect Slack**.
+2. On Switchboard's Accounts page, type a name in the Slack card, such as the workspace's name. Click **Connect Slack**.
 3. Under **Where do you want to use Switchboard?**, pick the workspace. Slack notes **App not approved by Slack**; that is expected, because the app is your own.
 4. Click **Allow**. You are back on Switchboard with the workspace marked **Active**.
 
@@ -118,7 +118,7 @@ Connects a Notion workspace with a read-only key. You make a "connection" in Not
 4. On the **Configuration** tab, under **Capabilities**, keep **Read content** ticked and untick **Update content** and **Insert content**. Under **User capabilities**, choose **Read user information without email addresses**, so Claude sees names in People fields. Changes save as you click.
 5. Open the **Content access** tab, click **Edit access**, and choose the pages and databases Claude may read. Pages inside them are included. You can also share a page later from Notion: **•••** → **Connections** → **Add connection** → **Switchboard**.
 6. Back on the **Configuration** tab, under **Integration token**, click the copy button beside **API token**. The token starts with `ntn_`.
-7. On Switchboard's Accounts page, type a label in the Notion card, such as the workspace's name, paste the token, and click **Add Notion**.
+7. On Switchboard's Accounts page, type a name in the Notion card, such as the workspace's name, paste the token, and click **Add Notion**.
 
 - Claude sees only the pages you chose in the **Content access** tab. A new top-level page needs adding there too.
 
@@ -138,7 +138,7 @@ Connects a Linear workspace with a read-only personal API key. A key works in on
 2. Open **Settings** → **Account** → **Security & access** ([link](https://linear.app/settings/account/security)), and find **Personal API keys**.
 3. Create a new key named `Switchboard`. Limit it to the **Read** permission, and give it access to all teams, or only the teams Claude may see.
 4. Copy the key straight away: Linear shows it only once. It starts with `lin_api_`.
-5. On Switchboard's Accounts page, type a label in the Linear card, such as the workspace's name, paste the key, and click **Add Linear**.
+5. On Switchboard's Accounts page, type a name in the Linear card, such as the workspace's name, paste the key, and click **Add Linear**.
 
 - Claude can search issues, read them with their comments, and look at images attached to them. It cannot change anything in Linear.
 

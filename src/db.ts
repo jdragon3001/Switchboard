@@ -37,7 +37,12 @@ export function getAccount(db: Db, id: string): Promise<Account | undefined> {
 }
 
 export function findAccount(db: Db, provider: string, label: string): Promise<Account | undefined> {
-  return first<Account>(db, 'SELECT * FROM accounts WHERE provider = ? AND label = ?', provider, label);
+  return first<Account>(
+    db,
+    'SELECT * FROM accounts WHERE provider = ? AND label = ? COLLATE NOCASE',
+    provider,
+    label,
+  );
 }
 
 export function findAccountByExternalId(db: Db, provider: string, externalId: string) {
