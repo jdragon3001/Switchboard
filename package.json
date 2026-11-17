@@ -15,7 +15,8 @@
     "cli": "node src/cli.ts",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check ."
+    "lint": "biome check .",
+    "docs": "node scripts/docs.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.8",

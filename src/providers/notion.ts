@@ -187,7 +187,6 @@ export const notionProvider: Provider = {
   displayName: 'Notion',
   auth: {
     kind: 'api_key',
-    helpUrl: 'https://www.notion.so/profile/integrations',
     keyPattern: /^(ntn_|secret_)[A-Za-z0-9]{20,}$/,
   },
   async whoami(ctx) {

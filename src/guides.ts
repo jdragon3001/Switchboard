@@ -1,0 +1,347 @@
+// Setup guides for each app. One source: the admin pages render them, and `npm run docs` writes them to
+// docs/providers.md. Steps use a little Markdown: **bold**, `code` and [links](https://...).
+import { PROVIDERS } from './providers/index.ts';
+
+export interface Step {
+  text: string;
+  /** A block to copy, shown under the step. */
+  code?: string;
+}
+
+export interface Section {
+  title: string;
+  steps: Step[];
+}
+
+export interface Guide {
+  intro: string;
+  /** Done once by whoever runs Switchboard, before any account connects. */
+  once?: Section;
+  /** Done for every account or workspace. */
+  each: Section;
+  notes?: string[];
+  problems: { problem: string; fix: string }[];
+}
+
+/** Where the guide is shown. The docs use placeholders; the admin pages use the real address. */
+export interface Place {
+  host: string;
+  /** The host without its first label, which Google calls the authorized domain. */
+  domain: string;
+}
+
+export const DOCS_PLACE: Place = { host: '<host>', domain: '<host without its first part>' };
+
+export function placeFor(publicUrl: string): Place {
+  const host = new URL(publicUrl).host;
+  const parts = host.split('.');
+  return { host, domain: parts.length > 2 ? parts.slice(1).join('.') : host };
+}
+
+const s = (text: string, code?: string): Step => (code ? { text, code } : { text });
+
+const SECRETS = (app: string, upper: string) =>
+  s(
+    `Add them to Switchboard. On Cloudflare, run \`npx wrangler secret put ${upper}_CLIENT_ID\` and \`npx wrangler secret put ${upper}_CLIENT_SECRET\`, pasting each value when asked. When running on your own computer, put them in \`.env\` instead and restart. Then reload the admin page: the ${app} card now has a **Connect ${app}** button.`,
+  );
+
+export function slackManifest(host: string): string {
+  const slack = PROVIDERS.find((p) => p.id === 'slack');
+  const scopes = slack?.auth.kind === 'oauth2' ? slack.auth.scopes : [];
+  return [
+    'display_information:',
+    '  name: Switchboard',
+    '  description: Read-only access to your Slack for Claude, through your own Switchboard server.',
+    'oauth_config:',
+    '  redirect_urls:',
+    `    - https://${host}/callback/slack`,
+    '  scopes:',
+    '    user:',
+    ...scopes.map((x) => `      - ${x}`),
+    'settings:',
+    '  org_deploy_enabled: false',
+    '  socket_mode_enabled: false',
+    '  token_rotation_enabled: true',
+  ].join('\n');
+}
+
+export function guideFor(id: string, at: Place): Guide | undefined {
+  const { host, domain } = at;
+  switch (id) {
+    case 'google':
+      return {
+        intro:
+          'Connects Gmail, Google Drive and Google Calendar. You create one Google app once, about 15 minutes. After that, each Google account signs in through it in a few clicks.',
+        once: {
+          title: 'One-time setup: create your Google app',
+          steps: [
+            s(
+              "Sign in to [Google Cloud console](https://console.cloud.google.com) with any Google account. It needn't be one you will connect.",
+            ),
+            s(
+              'Click the project menu at the top of the page, then **New project**. Name it `switchboard`, click **Create**, and check that it is selected at the top before going on.',
+            ),
+            s(
+              'Open the [API Library](https://console.cloud.google.com/apis/library). Search for each of these and click **Enable**: **Gmail API**, **Google Drive API** and **Google Calendar API**.',
+            ),
+            s(
+              'Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and click **Get started**. Enter the app name `Switchboard` and your email as the support email. Choose **External** as the audience, enter your email as the contact, agree to the policy and click **Create**.',
+            ),
+            s(
+              `Open the **Branding** tab. Set the app home page to \`https://${host}\`, the privacy policy to \`https://${host}/privacy\` and the terms of service to \`https://${host}/terms\`. Under **Authorized domains**, add \`${domain}\`. Click **Save**. Google won't publish the app without these.`,
+            ),
+            s(
+              'Open the **Audience** tab. Click **Publish app**, then **Confirm**, so the status reads **In production**. In Testing mode, Google signs your accounts out every 7 days.',
+            ),
+            s(
+              "Open the **Data access** tab and click **Add or remove scopes**. Under **Manually add scopes**, paste the list below, click **Add to table**, then **Update**, then **Save**. Ignore the note about verification: an app for your own accounts doesn't need it.",
+              [
+                'openid',
+                'https://www.googleapis.com/auth/userinfo.email',
+                'https://www.googleapis.com/auth/userinfo.profile',
+                'https://www.googleapis.com/auth/gmail.readonly',
+                'https://www.googleapis.com/auth/gmail.compose',
+                'https://www.googleapis.com/auth/drive.readonly',
+                'https://www.googleapis.com/auth/calendar.readonly',
+              ].join('\n'),
+            ),
+            s(
+              `Open the **Clients** tab and click **Create client**. Choose **Web application** and name it \`Switchboard\`. Under **Authorized redirect URIs**, add \`https://${host}/callback/google\`. If you also run Switchboard on your own computer, add \`http://localhost:8787/callback/google\` too. Click **Create**.`,
+            ),
+            s(
+              'Copy the **Client ID** and **Client secret** straight away. Google shows the secret only once; if you lose it, add a new secret to the same client.',
+            ),
+            SECRETS('Google', 'GOOGLE'),
+          ],
+        },
+        each: {
+          title: 'Connect each Google account',
+          steps: [
+            s(
+              "On Switchboard's Accounts page, type a short label in the Google card, such as `work` or `personal`. Claude uses this name to pick the account. Click **Connect Google**.",
+            ),
+            s('Choose the Google account to connect.'),
+            s(
+              "Google warns **Google hasn't verified this app**. That is expected: the app is your own. Click **Advanced**, then **Go to Switchboard (unsafe)**.",
+            ),
+            s(
+              'On the permissions screen, tick **Select all**, then click **Continue**. Google lets you grant each permission separately, and a missing one makes some tools fail.',
+            ),
+            s('You are back on Switchboard with the account marked **Active**. Click **Test** to check it.'),
+          ],
+        },
+        notes: [
+          'An unverified Google app can be used by up to 100 Google accounts in total, which is plenty for one person.',
+          'Switchboard can read mail, files and calendars, and save Gmail drafts. It never sends email.',
+        ],
+        problems: [
+          {
+            problem: '**Error 400: redirect_uri_mismatch**',
+            fix: `The redirect URI in your Google client must be exactly \`https://${host}/callback/google\`, with no slash at the end.`,
+          },
+          {
+            problem: '**Access blocked** or **admin_policy_enforced** on a work account',
+            fix: "The organization's Google Workspace admin blocks unverified apps. They can allow it at [admin.google.com](https://admin.google.com): **Security** → **Access and data control** → **API controls** → **Manage third-party app access**, then add the app by its client ID and mark it **Trusted**.",
+          },
+          {
+            problem: 'The account is signed out after a week',
+            fix: 'The app is still in Testing. Open the **Audience** tab and click **Publish app**, then click **Reconnect** on the account.',
+          },
+          {
+            problem: 'A tool says Google denied access',
+            fix: 'A permission was left unticked. Click **Reconnect** and tick **Select all**.',
+          },
+        ],
+      };
+
+    case 'slack':
+      return {
+        intro:
+          'Connects any number of Slack workspaces. You create one Slack app once, from a ready-made manifest. After that, each workspace installs it in a few clicks.',
+        once: {
+          title: 'One-time setup: create your Slack app',
+          steps: [
+            s(
+              'Open [api.slack.com/apps](https://api.slack.com/apps), click **Create New App**, then **From a manifest**.',
+            ),
+            s(
+              'Pick any workspace you belong to and click **Next**. That workspace only owns the app; you can connect other workspaces later.',
+            ),
+            s(
+              'Choose **YAML**, replace everything in the box with the manifest below, and click **Next**, then **Create**.',
+              slackManifest(host),
+            ),
+            s(
+              'In the left menu, open **Manage Distribution**. Under **Share Your App with Other Workspaces**, tick every box, then click **Activate Public Distribution**. Without this, only the workspace that owns the app can connect. Nothing is listed in the Slack Marketplace.',
+            ),
+            s(
+              'Open **Basic Information**. Under **App Credentials**, copy the **Client ID**, then click **Show** and copy the **Client Secret**.',
+            ),
+            SECRETS('Slack', 'SLACK'),
+          ],
+        },
+        each: {
+          title: 'Connect each Slack workspace',
+          steps: [
+            s(
+              'Before you start, sign in to the workspace at [slack.com](https://slack.com/signin) in this browser. Slack only offers workspaces you are signed in to.',
+            ),
+            s(
+              "On Switchboard's Accounts page, type a label in the Slack card, such as the workspace's name. Click **Connect Slack**.",
+            ),
+            s(
+              'Under **Where do you want to use Switchboard?**, pick the workspace. Slack notes **App not approved by Slack**; that is expected, because the app is your own.',
+            ),
+            s('Click **Allow**. You are back on Switchboard with the workspace marked **Active**.'),
+          ],
+        },
+        notes: [
+          'Switchboard signs in as you, so Claude can read what you can read, including your DMs. It cannot post: `slack_prepare_message` only drafts text for you to paste.',
+          'Slack connects only through an `https` address, so connect Slack on your deployed Switchboard, not on `localhost`.',
+        ],
+        problems: [
+          {
+            problem: '**redirect_uri did not match any configured URIs**',
+            fix: `The manifest's redirect URL must be exactly \`https://${host}/callback/slack\`. Fix it under **OAuth & Permissions** → **Redirect URLs**.`,
+          },
+          {
+            problem: 'The workspace you want is not in the list',
+            fix: 'Sign in to that workspace at slack.com in the same browser, then click **Connect Slack** again.',
+          },
+          {
+            problem: 'Slack asks you to **request** the app',
+            fix: 'That workspace lets only admins approve apps. Send the request; once an admin approves it, connect again.',
+          },
+          {
+            problem: 'Only one workspace can connect',
+            fix: 'Public distribution is off. Open **Manage Distribution** and click **Activate Public Distribution**.',
+          },
+        ],
+      };
+
+    case 'notion':
+      return {
+        intro:
+          'Connects a Notion workspace with a read-only key. You make a "connection" in Notion and choose exactly which pages Claude may read. Repeat for each workspace.',
+        each: {
+          title: 'Connect each Notion workspace',
+          steps: [
+            s(
+              'In Notion, switch to the workspace you want, using the workspace menu at the bottom left. You must be a workspace owner.',
+            ),
+            s(
+              "Open [Notion's developer connections](https://app.notion.com/developers/connections) and click **New connection**.",
+            ),
+            s(
+              'Enter the name `Switchboard`, leave **API token** selected, and click **Create connection**. Check that **Installable in** on the next page shows the right workspace.',
+            ),
+            s(
+              'On the **Configuration** tab, under **Capabilities**, keep **Read content** ticked and untick **Update content** and **Insert content**. Under **User capabilities**, choose **Read user information without email addresses**, so Claude sees names in People fields. Changes save as you click.',
+            ),
+            s(
+              'Open the **Content access** tab, click **Edit access**, and choose the pages and databases Claude may read. Pages inside them are included. You can also share a page later from Notion: **•••** → **Connections** → **Add connection** → **Switchboard**.',
+            ),
+            s(
+              'Back on the **Configuration** tab, under **Integration token**, click the copy button beside **API token**. The token starts with `ntn_`.',
+            ),
+            s(
+              "On Switchboard's Accounts page, type a label in the Notion card, such as the workspace's name, paste the token, and click **Add Notion**.",
+            ),
+          ],
+        },
+        notes: [
+          'Claude sees only the pages you chose in the **Content access** tab. A new top-level page needs adding there too.',
+        ],
+        problems: [
+          {
+            problem: 'There is no **New connection** button',
+            fix: 'Only workspace owners can create connections. Ask an owner, or use a workspace you own.',
+          },
+          {
+            problem: 'Searches find nothing',
+            fix: "The connection can't see any pages yet. Add them in the **Content access** tab.",
+          },
+          {
+            problem: 'Switchboard says Notion rejected the key',
+            fix: 'The token was copied incompletely or was refreshed in Notion. Copy it again, remove the account in Switchboard, and add it again.',
+          },
+        ],
+      };
+
+    case 'linear':
+      return {
+        intro:
+          'Connects a Linear workspace with a read-only personal API key. A key works in one workspace only, so repeat for each workspace.',
+        each: {
+          title: 'Connect each Linear workspace',
+          steps: [
+            s('In Linear, switch to the workspace you want, using the workspace menu at the top left.'),
+            s(
+              'Open **Settings** → **Account** → **Security & access** ([link](https://linear.app/settings/account/security)), and find **Personal API keys**.',
+            ),
+            s(
+              'Create a new key named `Switchboard`. Limit it to the **Read** permission, and give it access to all teams, or only the teams Claude may see.',
+            ),
+            s('Copy the key straight away: Linear shows it only once. It starts with `lin_api_`.'),
+            s(
+              "On Switchboard's Accounts page, type a label in the Linear card, such as the workspace's name, paste the key, and click **Add Linear**.",
+            ),
+          ],
+        },
+        notes: [
+          'Claude can search issues, read them with their comments, and look at images attached to them. It cannot change anything in Linear.',
+        ],
+        problems: [
+          {
+            problem: "You can't create an API key",
+            fix: 'A workspace admin has turned off member keys under **Settings** → **Administration** → **API**. Ask an admin to allow them.',
+          },
+          {
+            problem: 'Switchboard says Linear rejected the key',
+            fix: 'The key was made in another workspace, or was revoked. Create a new one in the right workspace.',
+          },
+        ],
+      };
+
+    default:
+      return undefined;
+  }
+}
+
+/** Renders every guide as the Markdown in docs/providers.md. */
+export function guidesMarkdown(): string {
+  const md: string[] = [
+    '# Connecting your apps',
+    '',
+    '<!-- Generated from src/guides.ts by `npm run docs`. Edit that file, not this one. -->',
+    '',
+    "Each app has a guide below. The same guides appear in Switchboard's admin page, under **Setup guide** on each app, with your own address filled in. Here, replace `<host>` with your Switchboard address, such as `switchboard.yourname.workers.dev`.",
+    '',
+  ];
+  const steps = (sec: Section) =>
+    sec.steps.flatMap((st, i) => [
+      `${i + 1}. ${st.text}`,
+      ...(st.code ? ['', '   ```', ...st.code.split('\n').map((l) => `   ${l}`), '   ```', ''] : []),
+    ]);
+  for (const p of PROVIDERS) {
+    const g = guideFor(p.id, DOCS_PLACE);
+    if (!g) continue;
+    md.push(`## ${p.displayName}`, '', g.intro, '');
+    if (g.once) md.push(`### ${g.once.title}`, '', ...steps(g.once), '');
+    md.push(`### ${g.each.title}`, '', ...steps(g.each), '');
+    if (g.notes?.length) md.push(...g.notes.map((n) => `- ${n}`), '');
+    md.push('### If something goes wrong', '', ...g.problems.map((x) => `- ${x.problem}: ${x.fix}`), '');
+  }
+  md.push(
+    '## Add Switchboard to Claude',
+    '',
+    '1. In claude.ai, open **Customize** → **Connectors**, click **Add**, then **Add custom connector**.',
+    '2. Name it `Switchboard`, with the URL `https://<host>/mcp`, and click **Add**.',
+    "3. Click **Connect**. Switchboard's sign-in page opens: enter your admin password, then click **Allow**.",
+    '4. In a new chat, ask: "List my Switchboard accounts."',
+    '',
+    "The connector also appears in Claude Desktop and the mobile apps. Claude Code signs in through the same page. Each tool starts as **Needs approval**; change that on the connector's page in claude.ai.",
+    '',
+  );
+  return md.join('\n').replace(/\n{3,}/g, '\n\n');
+}

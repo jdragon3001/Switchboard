@@ -5,7 +5,8 @@ import type { AppEnv } from './app.ts';
 import type { Env } from './config.ts';
 import { randomToken, sha256 } from './crypto.ts';
 import * as repo from './db.ts';
-import { adminHeader, infoPage, layout, loginPage, messagePage } from './pages.ts';
+import { guideFor, placeFor } from './guides.ts';
+import { adminHeader, guidePage, infoPage, layout, loginPage, messagePage } from './pages.ts';
 import { PROVIDERS, providerById } from './providers/index.ts';
 import { CallCtx, type OAuthSpec, type Provider, ToolError } from './providers/kit.ts';
 import {
@@ -100,6 +101,16 @@ ${rows.map(
 <p class="hint">Only the tool, account, result and time are recorded, never what was searched or read.</p></div>`,
       ),
     );
+  });
+
+  app.get('/admin/guide/:provider', async (c) => {
+    const g = await guard(c, false);
+    if (g instanceof Response) return g;
+    const env = c.var.env;
+    const p = providerById(c.req.param('provider'));
+    const guide = p && guideFor(p.id, placeFor(env.config.PUBLIC_URL));
+    if (!p || !guide) return c.html(messagePage('No guide', 'There is no guide for that app.'), 404);
+    return c.html(guidePage(p.displayName, guide, await csrfToken(env, g.session)));
   });
 
   app.post('/admin/connect/:provider', async (c) => {
@@ -376,14 +387,15 @@ async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
         ? html`<form method="post" action="/admin/apikey/${p.id}">${csrfField}${labelInput}
       <input type="password" name="key" placeholder="${p.displayName} key" required autocomplete="off" aria-label="${p.displayName} key">
       <button class="primary" type="submit">Add ${p.displayName}</button></form>
-      <p class="hint">Get a key at <a href="${p.auth.helpUrl}" target="_blank" rel="noopener">${p.auth.helpUrl.replace('https://', '')}</a>.</p>`
+      <p class="hint">Not sure where to get a key? <a href="/admin/guide/${p.id}">Follow the setup guide</a>.</p>`
         : canOAuth
           ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}${labelInput}
       <button class="primary" type="submit">Connect ${p.displayName}</button></form>`
-          : html`<p class="hint" style="margin:0">Set ${p.id.toUpperCase()}_CLIENT_ID and ${p.id.toUpperCase()}_CLIENT_SECRET to connect ${p.displayName}. See docs/providers.md.</p>`;
+          : html`<p class="hint" style="margin:0">${p.displayName} needs a one-time setup first. <a href="/admin/guide/${p.id}">Follow the setup guide</a>.</p>`;
     return html`<section class="card app">
   <div class="app-head"><span class="logo" style="background:${color}">${letter}</span><h3>${p.displayName}</h3>
-    <span class="count">${mine.length} ${mine.length === 1 ? 'account' : 'accounts'}</span></div>
+    <span class="count">${mine.length} ${mine.length === 1 ? 'account' : 'accounts'}</span>
+    <a class="guide-link" href="/admin/guide/${p.id}">Setup guide</a></div>
   ${mine.length ? mine.map(row) : html`<div class="empty">No ${p.displayName} accounts yet.</div>`}
   <div class="add">${add}</div>
 </section>`;

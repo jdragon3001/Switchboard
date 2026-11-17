@@ -70,7 +70,6 @@ export const linearProvider: Provider = {
   displayName: 'Linear',
   auth: {
     kind: 'api_key',
-    helpUrl: 'https://linear.app/settings/account/security',
     keyPattern: /^lin_api_[A-Za-z0-9]{20,}$/,
   },
   async whoami(ctx) {

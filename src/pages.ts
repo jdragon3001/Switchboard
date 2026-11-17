@@ -1,6 +1,7 @@
 // Server-rendered HTML. `html` escapes every interpolated value, so page content can't inject markup.
-import { html } from 'hono/html';
+import { html, raw } from 'hono/html';
 import type { HtmlEscapedString } from 'hono/utils/html';
+import type { Guide, Section } from './guides.ts';
 
 type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
@@ -40,6 +41,7 @@ export function layout(title: string, body: Html) {
   .app-head h3 { margin:0; font-size:16px; }
   .logo { width:30px; height:30px; border-radius:8px; color:#fff; font-weight:700; display:grid; place-items:center; font-size:15px; flex:none; }
   .count { margin-left:auto; color:var(--muted); font-size:13px; }
+  .guide-link { font-size:13px; padding:4px 10px; border:1px solid var(--line); border-radius:7px; text-decoration:none; }
   .acct { display:flex; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
   .acct .who { flex:1; min-width:180px; }
   .acct .label { font-weight:600; }
@@ -70,7 +72,14 @@ export function layout(title: string, body: Html) {
   button.small, summary.btn.small { padding:5px 10px; font-size:13px; }
   .muted { color:var(--muted); font-size:13px; } .bad { color:var(--bad); } .ok { color: var(--ok); }
   .split { display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
-  code { font-size: 13px; }
+  code { font-size: 13px; background:var(--soft); padding:1px 5px; border-radius:5px; overflow-wrap:anywhere; }
+  pre { background:var(--soft); border-radius:8px; padding:12px 14px; overflow-x:auto; font-size:13px; line-height:1.45; margin:10px 0 0; }
+  pre code { background:none; padding:0; }
+  .guide ol { padding-left:22px; margin:0; } .guide li { margin:0 0 12px; padding-left:4px; } .guide li:last-child { margin-bottom:0; }
+  .guide h3 { font-size:16px; margin:0 0 12px; } .guide p.lead { font-size:16px; color:var(--muted); margin:0 0 8px; }
+  .guide dl { margin:0; } .guide dt { font-weight:600; margin-top:12px; } .guide dt:first-child { margin-top:0; } .guide dd { margin:2px 0 0; color:var(--muted); }
+  .guide ul { margin:0; padding-left:20px; } .guide ul li { margin-bottom:6px; }
+  .back { display:inline-block; margin-top:24px; font-size:14px; text-decoration:none; }
 </style>
 </head>
 <body><main>${body}</main></body>
@@ -141,4 +150,36 @@ export function adminHeader(current: 'accounts' | 'activity', csrf: string) {
   <nav>${link('/admin', 'Accounts', 'accounts')}${link('/admin/activity', 'Activity', 'activity')}</nav>
   <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="small" type="submit">Sign out</button></form>
 </header>`;
+}
+
+const esc = (t: string) =>
+  t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** The guides' small Markdown subset: **bold**, `code` and [text](https://link). Escapes everything else. */
+export function inlineMd(t: string) {
+  return raw(
+    esc(t)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>'),
+  );
+}
+
+export function guidePage(appName: string, g: Guide, csrf: string) {
+  const section = (sec: Section) => html`<div class="card guide"><h3>${sec.title}</h3><ol>
+${sec.steps.map((st) => html`<li>${inlineMd(st.text)}${st.code ? html`<pre><code>${st.code}</code></pre>` : ''}</li>`)}
+</ol></div>`;
+  return layout(
+    `${appName} setup`,
+    html`${adminHeader('accounts', csrf)}
+<a class="back" href="/admin">← Accounts</a>
+<h1>Connect ${appName}</h1>
+<div class="guide"><p class="lead">${inlineMd(g.intro)}</p></div>
+${g.once ? section(g.once) : ''}
+${section(g.each)}
+${g.notes?.length ? html`<div class="card guide"><h3>Good to know</h3><ul>${g.notes.map((n) => html`<li>${inlineMd(n)}</li>`)}</ul></div>` : ''}
+<div class="card guide"><h3>If something goes wrong</h3><dl>
+${g.problems.map((x) => html`<dt>${inlineMd(x.problem)}</dt><dd>${inlineMd(x.fix)}</dd>`)}
+</dl></div>`,
+  );
 }

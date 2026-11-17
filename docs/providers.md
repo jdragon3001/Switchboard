@@ -1,48 +1,157 @@
-# Setting up each app
+# Connecting your apps
 
-You create your own Google and Slack apps, once each. Every Gmail account and every Slack workspace then uses the same app. Notion and Linear use one key per workspace. Replace `<host>` with your `PUBLIC_URL` host, such as `switchboard.yourname.workers.dev`.
+<!-- Generated from src/guides.ts by `npm run docs`. Edit that file, not this one. -->
 
-## Google (Gmail, Drive, Calendar)
+Each app has a guide below. The same guides appear in Switchboard's admin page, under **Setup guide** on each app, with your own address filled in. Here, replace `<host>` with your Switchboard address, such as `switchboard.yourname.workers.dev`.
 
-Sign in to [console.cloud.google.com](https://console.cloud.google.com) with any Google account.
+## Google
 
-1. Create a project named `switchboard`.
-2. Enable the **Gmail API**, **Google Drive API** and **Google Calendar API**.
-3. Open **Google Auth Platform** and click **Get started**: app name `Switchboard`, your support email, audience **External**, your contact email.
-4. **Branding**: home page `https://<host>`, privacy policy `https://<host>/privacy`, terms `https://<host>/terms`, authorised domain `<host>` without its first label (for `switchboard.yourname.workers.dev`, enter `yourname.workers.dev`). Google won't let you publish without these.
-5. **Audience**: click **Publish app**, then **Confirm**, so the status reads **In production**. In Testing mode, Google signs you out every 7 days.
-6. **Data access**: add `openid`, `userinfo.email`, `userinfo.profile`, `gmail.readonly`, `gmail.compose`, `drive.readonly` and `calendar.readonly`. Ignore the prompt to submit for verification.
-7. **Clients** → **Create client** → **Web application**, with redirect URIs `https://<host>/callback/google` and `http://localhost:8787/callback/google`. Copy the ID and secret into `.env` at once, because Google shows the secret only once.
+Connects Gmail, Google Drive and Google Calendar. You create one Google app once, about 15 minutes. After that, each Google account signs in through it in a few clicks.
 
-When you connect an account, Google warns **"Google hasn't verified this app"**. Click **Advanced**, then **Go to Switchboard (unsafe)**. On the next screen, tick **Select all**, because Google lets you grant permissions one at a time. An unverified app can be used by 100 accounts in total, which doesn't matter for one owner.
+### One-time setup: create your Google app
 
-For a **Google Workspace** account, the organization's admin can block unverified apps. If connecting fails, open admin.google.com → **Security** → **Access and data control** → **API controls** → **Manage third-party app access** and mark Switchboard as **Trusted**.
+1. Sign in to [Google Cloud console](https://console.cloud.google.com) with any Google account. It needn't be one you will connect.
+2. Click the project menu at the top of the page, then **New project**. Name it `switchboard`, click **Create**, and check that it is selected at the top before going on.
+3. Open the [API Library](https://console.cloud.google.com/apis/library). Search for each of these and click **Enable**: **Gmail API**, **Google Drive API** and **Google Calendar API**.
+4. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and click **Get started**. Enter the app name `Switchboard` and your email as the support email. Choose **External** as the audience, enter your email as the contact, agree to the policy and click **Create**.
+5. Open the **Branding** tab. Set the app home page to `https://<host>`, the privacy policy to `https://<host>/privacy` and the terms of service to `https://<host>/terms`. Under **Authorized domains**, add `<host without its first part>`. Click **Save**. Google won't publish the app without these.
+6. Open the **Audience** tab. Click **Publish app**, then **Confirm**, so the status reads **In production**. In Testing mode, Google signs your accounts out every 7 days.
+7. Open the **Data access** tab and click **Add or remove scopes**. Under **Manually add scopes**, paste the list below, click **Add to table**, then **Update**, then **Save**. Ignore the note about verification: an app for your own accounts doesn't need it.
+
+   ```
+   openid
+   https://www.googleapis.com/auth/userinfo.email
+   https://www.googleapis.com/auth/userinfo.profile
+   https://www.googleapis.com/auth/gmail.readonly
+   https://www.googleapis.com/auth/gmail.compose
+   https://www.googleapis.com/auth/drive.readonly
+   https://www.googleapis.com/auth/calendar.readonly
+   ```
+
+8. Open the **Clients** tab and click **Create client**. Choose **Web application** and name it `Switchboard`. Under **Authorized redirect URIs**, add `https://<host>/callback/google`. If you also run Switchboard on your own computer, add `http://localhost:8787/callback/google` too. Click **Create**.
+9. Copy the **Client ID** and **Client secret** straight away. Google shows the secret only once; if you lose it, add a new secret to the same client.
+10. Add them to Switchboard. On Cloudflare, run `npx wrangler secret put GOOGLE_CLIENT_ID` and `npx wrangler secret put GOOGLE_CLIENT_SECRET`, pasting each value when asked. When running on your own computer, put them in `.env` instead and restart. Then reload the admin page: the Google card now has a **Connect Google** button.
+
+### Connect each Google account
+
+1. On Switchboard's Accounts page, type a short label in the Google card, such as `work` or `personal`. Claude uses this name to pick the account. Click **Connect Google**.
+2. Choose the Google account to connect.
+3. Google warns **Google hasn't verified this app**. That is expected: the app is your own. Click **Advanced**, then **Go to Switchboard (unsafe)**.
+4. On the permissions screen, tick **Select all**, then click **Continue**. Google lets you grant each permission separately, and a missing one makes some tools fail.
+5. You are back on Switchboard with the account marked **Active**. Click **Test** to check it.
+
+- An unverified Google app can be used by up to 100 Google accounts in total, which is plenty for one person.
+- Switchboard can read mail, files and calendars, and save Gmail drafts. It never sends email.
+
+### If something goes wrong
+
+- **Error 400: redirect_uri_mismatch**: The redirect URI in your Google client must be exactly `https://<host>/callback/google`, with no slash at the end.
+- **Access blocked** or **admin_policy_enforced** on a work account: The organization's Google Workspace admin blocks unverified apps. They can allow it at [admin.google.com](https://admin.google.com): **Security** → **Access and data control** → **API controls** → **Manage third-party app access**, then add the app by its client ID and mark it **Trusted**.
+- The account is signed out after a week: The app is still in Testing. Open the **Audience** tab and click **Publish app**, then click **Reconnect** on the account.
+- A tool says Google denied access: A permission was left unticked. Click **Reconnect** and tick **Select all**.
 
 ## Slack
 
-1. At [api.slack.com/apps](https://api.slack.com/apps), choose **Create New App** → **From a manifest**, pick any workspace, and paste `docs/providers/slack-manifest.yaml` with `<host>` filled in.
-2. **Manage Distribution**: tick every box under "Share Your App with Other Workspaces" and click **Activate Public Distribution**. Without it, the app installs only in the workspace that owns it. Nothing is published to the Slack Marketplace.
-3. **Basic Information** → **App Credentials**: copy the Client ID and Client Secret into `.env`.
-4. In Switchboard's admin page, click **Connect Slack** once per workspace, and choose the workspace at the top right of Slack's screen.
+Connects any number of Slack workspaces. You create one Slack app once, from a ready-made manifest. After that, each workspace installs it in a few clicks.
 
-Slack only redirects to `https` addresses, so Slack connects through the deployed server, not `localhost`. The manifest turns on token rotation, so user tokens expire every 12 hours and Switchboard refreshes them. Switchboard uses user tokens, so Claude sees what you see, including DMs. It can't post: Slack has no draft API, so `slack_prepare_message` returns text for you to paste.
+### One-time setup: create your Slack app
 
-## Notion (one key per workspace)
+1. Open [api.slack.com/apps](https://api.slack.com/apps), click **Create New App**, then **From a manifest**.
+2. Pick any workspace you belong to and click **Next**. That workspace only owns the app; you can connect other workspaces later.
+3. Choose **YAML**, replace everything in the box with the manifest below, and click **Next**, then **Create**.
 
-1. At [notion.so/profile/integrations](https://www.notion.so/profile/integrations), create an **Internal** integration for the workspace, with only **Read content** ticked.
-2. On each top-level page you want Claude to see, open **•••** → **Connections** and add the integration. Child pages are included.
-3. In Switchboard's admin page, choose **Add Notion key**, give it a label and paste the secret (it starts with `ntn_`).
+   ```
+   display_information:
+     name: Switchboard
+     description: Read-only access to your Slack for Claude, through your own Switchboard server.
+   oauth_config:
+     redirect_urls:
+       - https://<host>/callback/slack
+     scopes:
+       user:
+         - search:read
+         - channels:history
+         - channels:read
+         - groups:history
+         - groups:read
+         - im:history
+         - im:read
+         - mpim:history
+         - mpim:read
+         - users:read
+   settings:
+     org_deploy_enabled: false
+     socket_mode_enabled: false
+     token_rotation_enabled: true
+   ```
 
-## Linear (one key per workspace)
+4. In the left menu, open **Manage Distribution**. Under **Share Your App with Other Workspaces**, tick every box, then click **Activate Public Distribution**. Without this, only the workspace that owns the app can connect. Nothing is listed in the Slack Marketplace.
+5. Open **Basic Information**. Under **App Credentials**, copy the **Client ID**, then click **Show** and copy the **Client Secret**.
+6. Add them to Switchboard. On Cloudflare, run `npx wrangler secret put SLACK_CLIENT_ID` and `npx wrangler secret put SLACK_CLIENT_SECRET`, pasting each value when asked. When running on your own computer, put them in `.env` instead and restart. Then reload the admin page: the Slack card now has a **Connect Slack** button.
 
-1. In Linear, open **Settings** → **Account** → **Security & access** → **Personal API keys**, and create a key, read-only if offered.
-2. In Switchboard's admin page, choose **Add Linear key**, give it a label and paste the key (it starts with `lin_api_`).
-3. Repeat in each workspace: keys belong to one workspace.
+### Connect each Slack workspace
 
-## Add the connector to Claude
+1. Before you start, sign in to the workspace at [slack.com](https://slack.com/signin) in this browser. Slack only offers workspaces you are signed in to.
+2. On Switchboard's Accounts page, type a label in the Slack card, such as the workspace's name. Click **Connect Slack**.
+3. Under **Where do you want to use Switchboard?**, pick the workspace. Slack notes **App not approved by Slack**; that is expected, because the app is your own.
+4. Click **Allow**. You are back on Switchboard with the workspace marked **Active**.
 
-1. In claude.ai, open **Customize** → **Connectors** → **Add custom connector**. Name it `Switchboard`, with the URL `https://<host>/mcp`.
-2. Claude opens Switchboard's sign-in page. Enter the admin password from `.env`, then click **Allow**.
-3. In a new chat, turn the connector on and ask: "List my Switchboard accounts."
+- Switchboard signs in as you, so Claude can read what you can read, including your DMs. It cannot post: `slack_prepare_message` only drafts text for you to paste.
+- Slack connects only through an `https` address, so connect Slack on your deployed Switchboard, not on `localhost`.
 
-The connector appears in Claude Desktop and mobile automatically. Claude Code signs in through the same page.
+### If something goes wrong
+
+- **redirect_uri did not match any configured URIs**: The manifest's redirect URL must be exactly `https://<host>/callback/slack`. Fix it under **OAuth & Permissions** → **Redirect URLs**.
+- The workspace you want is not in the list: Sign in to that workspace at slack.com in the same browser, then click **Connect Slack** again.
+- Slack asks you to **request** the app: That workspace lets only admins approve apps. Send the request; once an admin approves it, connect again.
+- Only one workspace can connect: Public distribution is off. Open **Manage Distribution** and click **Activate Public Distribution**.
+
+## Notion
+
+Connects a Notion workspace with a read-only key. You make a "connection" in Notion and choose exactly which pages Claude may read. Repeat for each workspace.
+
+### Connect each Notion workspace
+
+1. In Notion, switch to the workspace you want, using the workspace menu at the bottom left. You must be a workspace owner.
+2. Open [Notion's developer connections](https://app.notion.com/developers/connections) and click **New connection**.
+3. Enter the name `Switchboard`, leave **API token** selected, and click **Create connection**. Check that **Installable in** on the next page shows the right workspace.
+4. On the **Configuration** tab, under **Capabilities**, keep **Read content** ticked and untick **Update content** and **Insert content**. Under **User capabilities**, choose **Read user information without email addresses**, so Claude sees names in People fields. Changes save as you click.
+5. Open the **Content access** tab, click **Edit access**, and choose the pages and databases Claude may read. Pages inside them are included. You can also share a page later from Notion: **•••** → **Connections** → **Add connection** → **Switchboard**.
+6. Back on the **Configuration** tab, under **Integration token**, click the copy button beside **API token**. The token starts with `ntn_`.
+7. On Switchboard's Accounts page, type a label in the Notion card, such as the workspace's name, paste the token, and click **Add Notion**.
+
+- Claude sees only the pages you chose in the **Content access** tab. A new top-level page needs adding there too.
+
+### If something goes wrong
+
+- There is no **New connection** button: Only workspace owners can create connections. Ask an owner, or use a workspace you own.
+- Searches find nothing: The connection can't see any pages yet. Add them in the **Content access** tab.
+- Switchboard says Notion rejected the key: The token was copied incompletely or was refreshed in Notion. Copy it again, remove the account in Switchboard, and add it again.
+
+## Linear
+
+Connects a Linear workspace with a read-only personal API key. A key works in one workspace only, so repeat for each workspace.
+
+### Connect each Linear workspace
+
+1. In Linear, switch to the workspace you want, using the workspace menu at the top left.
+2. Open **Settings** → **Account** → **Security & access** ([link](https://linear.app/settings/account/security)), and find **Personal API keys**.
+3. Create a new key named `Switchboard`. Limit it to the **Read** permission, and give it access to all teams, or only the teams Claude may see.
+4. Copy the key straight away: Linear shows it only once. It starts with `lin_api_`.
+5. On Switchboard's Accounts page, type a label in the Linear card, such as the workspace's name, paste the key, and click **Add Linear**.
+
+- Claude can search issues, read them with their comments, and look at images attached to them. It cannot change anything in Linear.
+
+### If something goes wrong
+
+- You can't create an API key: A workspace admin has turned off member keys under **Settings** → **Administration** → **API**. Ask an admin to allow them.
+- Switchboard says Linear rejected the key: The key was made in another workspace, or was revoked. Create a new one in the right workspace.
+
+## Add Switchboard to Claude
+
+1. In claude.ai, open **Customize** → **Connectors**, click **Add**, then **Add custom connector**.
+2. Name it `Switchboard`, with the URL `https://<host>/mcp`, and click **Add**.
+3. Click **Connect**. Switchboard's sign-in page opens: enter your admin password, then click **Allow**.
+4. In a new chat, ask: "List my Switchboard accounts."
+
+The connector also appears in Claude Desktop and the mobile apps. Claude Code signs in through the same page. Each tool starts as **Needs approval**; change that on the connector's page in claude.ai.
