@@ -1,6 +1,14 @@
 .env
+.env.*
+!.env.example
 .dev.vars
 node_modules/
 data/
 .wrangler/
 *.sqlite
+.DS_Store
+*.log
+.claude/
+.cursor/
+AGENTS.md
+CLAUDE.md

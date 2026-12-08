@@ -9,9 +9,10 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "setup": "node src/cli.ts setup",
     "dev:node": "PUBLIC_URL=http://localhost:8787 node src/runtime/node.ts",
     "dev:worker": "wrangler dev",
-    "deploy": "wrangler d1 migrations apply switchboard --remote && wrangler deploy",
+    "deploy": "wrangler deploy && wrangler d1 migrations apply DB --remote",
     "cli": "node src/cli.ts",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",

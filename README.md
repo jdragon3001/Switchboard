@@ -1,19 +1,16 @@
 # Switchboard
 
-One Claude connector for every account you have. Switchboard is a small, self-hosted MCP server that holds sign-ins for any number of Gmail, Google Drive, Google Calendar, Slack, Notion and Linear accounts, and lets Claude use all of them in one conversation: "search my work and personal Gmail for October invoices", "what did #eng say about the launch in both Slack workspaces?"
+**One Claude connector for every account you have.**
 
-It runs free on Cloudflare Workers, or on your own computer. It has one user: you.
+Claude's built-in connectors link one Gmail, one Slack and one Notion. Switchboard is a small server you run yourself. It holds sign-ins for any number of Gmail, Google Drive, Google Calendar, Slack, Notion and Linear accounts, and gives Claude all of them through a single connector:
 
-## How it works
+> "Search my work and personal Gmail for October invoices."
+> "What did #eng say about the launch, in both Slack workspaces?"
+> "Show me the screenshots on ENG-123 in Linear."
 
-1. You open Switchboard's admin page, click **Connect Google**, sign in, and label the account `work`. Repeat for each account.
-2. Switchboard encrypts each sign-in and refreshes expired tokens itself.
-3. You add Switchboard to Claude once, as a custom connector. Claude signs in through Switchboard's own page, protected by your admin password.
-4. Claude calls tools such as `gmail_search(account="work", query="invoice")`. Search tools also take `account="all"` and tag each result with its account.
+It runs free on Cloudflare Workers, or on your own computer. It has one user: you. Your app tokens stay encrypted on your server; Claude never sees them.
 
-Claude never sees your app tokens: they stay encrypted inside Switchboard.
-
-## Tools (v1)
+## What Claude can do
 
 | App | Tools |
 |---|---|
@@ -23,32 +20,48 @@ Claude never sees your app tokens: they stay encrypted inside Switchboard.
 | Calendar | `calendar_list_calendars`, `calendar_list_events`, `calendar_free_busy` |
 | Slack | `slack_search`, `slack_list_channels`, `slack_read_channel`, `slack_read_thread`, `slack_prepare_message` |
 | Notion | `notion_search`, `notion_read_page`, `notion_query_database` |
-| Linear | `linear_search_issues`, `linear_get_issue`, `linear_get_image` (shows an image attached to an issue, up to 2 MB) |
+| Linear | `linear_search_issues`, `linear_get_issue`, `linear_get_image` |
 
-Everything is read-only except `gmail_create_draft`, which saves a draft and never sends. An app's tools appear only once one of its accounts is connected.
+Every tool takes an `account` argument: the name you gave the account. Search tools also take `account: "all"` and label each result with its account. Everything is read-only except `gmail_create_draft`, which saves a draft and never sends. An app's tools appear only once one of its accounts is connected.
 
-## Quick start (Cloudflare Workers)
+## Set it up (about 20 minutes)
 
-You need Node.js 22.18 or newer and a free Cloudflare account.
+You need [Node.js](https://nodejs.org) 22.18 or newer and a free [Cloudflare account](https://dash.cloudflare.com/sign-up).
 
 ```bash
+git clone <this repository's URL> switchboard
+cd switchboard
 npm install
-cp .env.example .env
-npm run cli -- setup                  # adds MASTER_KEY and a random admin password to .env
-npx wrangler login
-npx wrangler d1 create switchboard    # paste the database_id into wrangler.toml
+npm run setup
 ```
 
-1. Set `PUBLIC_URL` in `.env` to `https://switchboard.<your-subdomain>.workers.dev`.
-2. Create the Google and Slack apps as described in [docs/providers.md](docs/providers.md), and put their IDs and secrets in `.env`.
-3. Send the settings to Cloudflare: `npx wrangler secret put <NAME>` for `PUBLIC_URL`, `MASTER_KEY`, `ADMIN_PASSWORD_HASH`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`.
-4. `npm run deploy`.
-5. Open `https://<host>/admin`, sign in with `ADMIN_PASSWORD` from `.env`, and connect your accounts.
-6. In claude.ai, open **Customize** → **Connectors** → **Add custom connector**, with the URL `https://<host>/mcp`.
+`npm run setup` does the rest, and is safe to run again at any time:
 
-## Running on your own computer
+1. Creates `.env` with an encryption key and a random admin password.
+2. Deploys Switchboard to Cloudflare. The first time, Wrangler opens your browser to sign in, and Cloudflare creates the database.
+3. Finds your Switchboard address, such as `https://switchboard.yourname.workers.dev`, and sends your settings to Cloudflare as encrypted secrets.
+4. Creates the database tables and prints your admin page link.
 
-`npm run dev:node` serves Switchboard on `http://localhost:8787`, with a SQLite file in `data/`. To move accounts between the two, keep the same `MASTER_KEY` on both sides:
+Then:
+
+1. **Open the admin page** and sign in with the `ADMIN_PASSWORD` line from `.env`.
+2. **Connect your accounts.** Every app has a **Setup guide** on the admin page, with your own address filled in. The same guides are in [docs/providers.md](docs/providers.md).
+   - **Notion** and **Linear** take a key you paste in: a couple of minutes each.
+   - **Google** and **Slack** first need a one-time app of your own, about 10 minutes each. Put its ID and secret in `.env`, run `npm run setup` again, then connect as many accounts as you like.
+3. **Add Switchboard to Claude.** In claude.ai, open **Customize** → **Connectors** → **Add custom connector**, with the URL `https://<your address>/mcp`. Click **Connect**, then **Allow**. It also appears in Claude Desktop and the mobile apps.
+
+To update later: `git pull && npm run setup`.
+
+## Run it on your own computer
+
+```bash
+npm run cli -- keys   # creates .env, once
+npm run dev:node      # http://localhost:8787/admin
+```
+
+Accounts are stored in `data/switchboard.sqlite`. To reach a local Switchboard from claude.ai, put it behind a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) and set `PUBLIC_URL` in `.env` to the tunnel's address.
+
+To move accounts between your computer and Cloudflare, keep the same `MASTER_KEY` on both, then:
 
 ```bash
 npm run cli -- export accounts.sql                                         # this computer → file
@@ -57,29 +70,26 @@ npx wrangler d1 export switchboard --remote --no-schema --table accounts --table
 npm run cli -- import accounts.sql                                         # Cloudflare → this computer
 ```
 
-The export holds only encrypted credentials. To reach a local server from claude.ai, put it behind a named Cloudflare Tunnel and set `PUBLIC_URL` to the tunnel's address.
-
 ## Security
 
 Switchboard holds keys to your email, files and chats, so treat it like a password manager.
 
-- Every app credential is encrypted with AES-256-GCM. The key, `MASTER_KEY`, lives only in Worker secrets or `.env`, never in the database. Each ciphertext is bound to its account, so rows can't be swapped.
-- Claude's access and refresh tokens are stored only as SHA-256 hashes. Access tokens last an hour. Refresh tokens rotate on every use, and reusing an old one revokes the whole sign-in.
-- Claude can sign in only after you enter the admin password and click **Allow**. Redirect addresses are allowlisted, and codes are single-use and bound to PKCE.
-- There are no send or post tools. Content from email, Slack, Notion and Linear is wrapped in `<untrusted_content>` so Claude treats instructions inside it as data.
-- The activity log records the tool, account, result and duration of each call, never what was searched or read.
+- **Encrypted credentials.** Every app credential is encrypted with AES-256-GCM. The key, `MASTER_KEY`, lives only in Cloudflare's secrets or your `.env`, never in the database. Back up `.env`: without `MASTER_KEY`, saved accounts can't be read and must be connected again.
+- **Claude's access.** Claude's tokens are stored only as hashes. Access tokens last an hour, and refresh tokens change on every use. Claude can sign in only after you enter the admin password and click **Allow**.
+- **Nothing sends.** There are no send, post or delete tools. Text from email, Slack, Notion and Linear reaches Claude marked as untrusted, so instructions hidden inside it are treated as data.
+- **A private activity log.** It records which tool ran, on which account, and whether it worked, never what was searched or read.
+- **One-click sign-out.** **Revoke all sessions** on the admin page signs Claude out everywhere.
 
-See [SECURITY.md](SECURITY.md) to report a vulnerability. Each person who runs Switchboard owns and is responsible for their own deployment.
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-## Development
+## Build on it
 
-```bash
-npm run typecheck && npm run lint && npm test
-node scripts/smoke.ts https://<host>    # live sign-in plus tool calls
-```
+Switchboard is a dozen TypeScript files with no build step. Adding an app means one new file plus its setup guide. [CONTRIBUTING.md](CONTRIBUTING.md) walks through the code, the rules and the steps, and [docs/adr/](docs/adr/) records why things are the way they are.
 
-[CLAUDE.md](CLAUDE.md) holds the code rules. [docs/adr/](docs/adr/) records the decisions, including where the build differs from the original plan.
+## Status
+
+A working v1, used by its author. Not affiliated with or endorsed by Anthropic, Google, Slack, Notion, Linear or Cloudflare; those names belong to their owners.
 
 ## Licence
 
-MIT
+[MIT](LICENSE)
