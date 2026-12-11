@@ -106,6 +106,17 @@ details.more[open] > .menu { position:absolute; right:0; top:calc(100% + 4px); z
 .menu form { display:flex; gap:6px; margin:0; } .menu input { flex:1; min-width:0; }
 .menu .danger { width:100%; }
 
+/* Settings. */
+.modes { display:grid; gap:2px; padding:6px; }
+.modes label { display:flex; gap:10px; align-items:flex-start; padding:8px; border-radius:8px; cursor:pointer; }
+.modes label:hover { background:var(--hover); }
+.modes input { margin-top:3px; }
+.modes b { display:block; font-weight:500; font-size:13.5px; } .modes span { color:var(--muted); font-size:13px; }
+.approval { padding:12px 14px; border-bottom:1px solid var(--line); display:grid; gap:6px; }
+.approval pre { white-space:pre-wrap; margin:0; font-size:12.5px; color:var(--muted); max-height:240px; overflow:auto; }
+.approval .actions { display:flex; gap:8px; opacity:1; }
+.secret { font-family:ui-monospace, monospace; user-select:all; word-break:break-all; padding:10px 14px; }
+
 /* Controls. */
 input[type=text], input[type=password] { font:inherit; font-size:13.5px; height:32px; padding:0 10px; border:1px solid var(--line-strong); border-radius:7px; background:var(--bg); color:var(--fg); min-width:0; transition:border-color .12s; }
 input::placeholder { color:var(--faint); }
@@ -162,6 +173,9 @@ export function layout(title: string, body: Html, nav?: Html) {
 }
 
 const ICONS = {
+  settings: raw(
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg>',
+  ),
   accounts: raw(
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="12" height="11" rx="2.5"/><path d="M2 6.5h12"/></svg>',
   ),
@@ -170,12 +184,12 @@ const ICONS = {
   ),
 };
 
-export function adminNav(current: 'accounts' | 'activity', csrf: string) {
+export function adminNav(current: 'accounts' | 'activity' | 'settings', csrf: string) {
   const link = (href: string, name: string, key: typeof current) =>
     html`<a href="${href}" ${current === key ? raw('aria-current="page"') : ''}>${ICONS[key]}${name}</a>`;
   return html`<aside>
   <div class="brand"><span class="mark"></span>Switchboard</div>
-  <nav>${link('/admin', 'Accounts', 'accounts')}${link('/admin/activity', 'Activity', 'activity')}</nav>
+  <nav>${link('/admin', 'Accounts', 'accounts')}${link('/admin/activity', 'Activity', 'activity')}${link('/admin/settings', 'Settings', 'settings')}</nav>
   <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="ghost" type="submit">Sign out</button></form>
 </aside>`;
 }

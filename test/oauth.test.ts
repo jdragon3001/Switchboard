@@ -143,7 +143,7 @@ test('full sign-in: login, consent, code, tokens, then MCP works', async () => {
   };
   assert.deepEqual(
     list.result.tools.map((t) => t.name),
-    ['list_accounts'],
+    ['list_accounts', 'switchboard_check'],
   );
 
   const call = (await (

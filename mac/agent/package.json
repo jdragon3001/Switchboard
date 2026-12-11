@@ -1,0 +1,19 @@
+{
+  "name": "switchboard-mac-agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Runs Instagram jobs from Switchboard in a real Chrome on this Mac.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "login": "node src/main.ts login",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

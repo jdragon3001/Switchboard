@@ -2,7 +2,7 @@
 
 **One Claude connector for every account you have.**
 
-Claude's built-in connectors link one Gmail, one Slack and one Notion. Switchboard is a small server you run yourself. It holds sign-ins for any number of Gmail, Google Drive, Google Calendar, Slack, Notion and Linear accounts, and gives Claude all of them through a single connector:
+Claude's built-in connectors link one Gmail, one Slack and one Notion. Switchboard is a small server you run yourself. It holds sign-ins for any number of Google (Gmail, Drive, Calendar, Docs, Sheets, Slides), Slack, Notion, Linear and Instagram accounts, and gives Claude all of them through a single connector:
 
 > "Search my work and personal Gmail for October invoices."
 > "What did #eng say about the launch, in both Slack workspaces?"
@@ -14,15 +14,25 @@ It runs free on Cloudflare Workers, or on your own computer. It has one user: yo
 
 | App | Tools |
 |---|---|
-| All | `list_accounts` |
-| Gmail | `gmail_search`, `gmail_read_message`, `gmail_read_thread`, `gmail_list_labels`, `gmail_create_draft` |
-| Drive | `drive_search`, `drive_list_folder`, `drive_read_file` |
+| All | `list_accounts`, `switchboard_check` |
+| Google, any method | `google_discover`, `google_read`, `google_write` (Gmail, Drive, Calendar, Docs, Sheets, Slides) |
+| Gmail | `gmail_search`, `gmail_read_message`, `gmail_read_thread`, `gmail_list_labels`, `gmail_create_draft`, `gmail_send` |
+| Drive | `drive_search` (including pictures), `drive_list_folder`, `drive_read_file`, `drive_view_image` |
 | Calendar | `calendar_list_calendars`, `calendar_list_events`, `calendar_free_busy` |
 | Slack | `slack_search`, `slack_list_channels`, `slack_read_channel`, `slack_read_thread`, `slack_prepare_message` |
 | Notion | `notion_search`, `notion_read_page`, `notion_query_database` |
 | Linear | `linear_search_issues`, `linear_get_issue`, `linear_get_image` |
+| Instagram | `instagram_read_inbox`, `instagram_read_thread`, `instagram_send_dm`, `instagram_like_post` |
 
-Every tool takes an `account` argument: the name you gave the account. Search tools also take `account: "all"` and label each result with its account. Everything is read-only except `gmail_create_draft`, which saves a draft and never sends. An app's tools appear only once one of its accounts is connected.
+Every tool takes an `account` argument: the name you gave the account. Search tools also take `account: "all"` and label each result with its account. An app's tools appear only once one of its accounts is connected.
+
+Tools that change something (`google_write`, `gmail_send`, `instagram_send_dm`, `instagram_like_post`) follow the **mode** you pick in **Settings** or in the menu-bar app:
+
+- **Auto**: the change runs, and the result names the account it acted as and where it went.
+- **Ask every time** (the default): the change waits, showing the account, the action and every detail, until you approve or deny it on the admin page or from the menu-bar app's notification.
+- **Read-only**: those tools disappear and nothing can change.
+
+Instagram runs in a real Chrome window on your Mac, driven by the Switchboard menu-bar app, one saved window per account. See [mac/README.md](mac/README.md).
 
 ## Set it up (about 20 minutes)
 
@@ -76,7 +86,8 @@ Switchboard holds keys to your email, files and chats, so treat it like a passwo
 
 - **Encrypted credentials.** Every app credential is encrypted with AES-256-GCM. The key, `MASTER_KEY`, lives only in Cloudflare's secrets or your `.env`, never in the database. Back up `.env`: without `MASTER_KEY`, saved accounts can't be read and must be connected again.
 - **Claude's access.** Claude's tokens are stored only as hashes. Access tokens last an hour, and refresh tokens change on every use. Claude can sign in only after you enter the admin password and click **Allow**.
-- **Nothing sends.** There are no send, post or delete tools. Text from email, Slack, Notion and Linear reaches Claude marked as untrusted, so instructions hidden inside it are treated as data.
+- **You decide what changes.** In ask mode nothing is sent, edited, posted or deleted until you approve it, and the approval shows which account acts and where the content goes. Read-only mode removes those tools. Text other people wrote reaches Claude marked as untrusted, so instructions hidden inside it are treated as data.
+- **Paired Macs.** The menu-bar app signs in with a key from **Pair a Mac**, stored only as a hash and removable with **Unpair**. Instagram message text passing between the server and the Mac is encrypted at rest.
 - **A private activity log.** It records which tool ran, on which account, and whether it worked, never what was searched or read.
 - **One-click sign-out.** **Revoke all sessions** on the admin page signs Claude out everywhere.
 
@@ -88,7 +99,7 @@ Switchboard is a dozen TypeScript files with no build step. Adding an app means 
 
 ## Status
 
-A working v1, used by its author. Not affiliated with or endorsed by Anthropic, Google, Slack, Notion, Linear or Cloudflare; those names belong to their owners.
+A working v1, used by its author. Not affiliated with or endorsed by Anthropic, Google, Slack, Notion, Linear, Meta or Cloudflare; those names belong to their owners.
 
 ## Licence
 

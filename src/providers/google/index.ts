@@ -1,7 +1,18 @@
 import { type Provider, ToolError } from '../kit.ts';
+import { apiTools } from './api.ts';
 import { calendarTools } from './calendar.ts';
 import { driveTools } from './drive.ts';
 import { gmailTools } from './gmail.ts';
+
+/** Full access, so google_write can do anything the owner can. The mode decides whether it may. */
+export const GOOGLE_API_SCOPES = [
+  'https://mail.google.com/',
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/calendar',
+  'https://www.googleapis.com/auth/documents',
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/presentations',
+];
 
 export const google: Provider = {
   id: 'google',
@@ -10,15 +21,7 @@ export const google: Provider = {
     kind: 'oauth2',
     authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
     tokenUrl: 'https://oauth2.googleapis.com/token',
-    scopes: [
-      'openid',
-      'email',
-      'profile',
-      'https://www.googleapis.com/auth/gmail.readonly',
-      'https://www.googleapis.com/auth/gmail.compose',
-      'https://www.googleapis.com/auth/drive.readonly',
-      'https://www.googleapis.com/auth/calendar.readonly',
-    ],
+    scopes: ['openid', 'email', 'profile', ...GOOGLE_API_SCOPES],
     // offline + consent: Google returns a refresh token every time, even when reconnecting an account.
     extraParams: { access_type: 'offline', prompt: 'consent', include_granted_scopes: 'false' },
     pkce: true,
@@ -41,5 +44,5 @@ export const google: Provider = {
     );
     return { externalId: me.sub, displayName: me.email ?? me.name ?? me.sub };
   },
-  tools: [...gmailTools, ...driveTools, ...calendarTools],
+  tools: [...gmailTools, ...driveTools, ...calendarTools, ...apiTools],
 };

@@ -21,7 +21,8 @@ export interface Account {
   label: string;
   external_id: string;
   display_name: string;
-  status: 'active' | 'needs_reauth';
+  /** needs_login: an Instagram account whose browser on the Mac is signed out. */
+  status: 'active' | 'needs_reauth' | 'needs_login';
   scopes: string;
   created_at: number;
 }
@@ -326,6 +327,260 @@ export function recentAudit(db: Db, limit = 200) {
     `SELECT l.ts, l.tool, a.label, a.provider, l.ok, l.error_code, l.duration_ms
      FROM audit_log l LEFT JOIN accounts a ON a.id = l.account_id ORDER BY l.id DESC LIMIT ?`,
     limit,
+  );
+}
+
+export type Mode = 'auto' | 'ask' | 'read_only';
+export const MODES: Mode[] = ['auto', 'ask', 'read_only'];
+
+/** The write mode. A new install starts in "ask", so nothing changes until the owner says yes. */
+export async function getMode(db: Db): Promise<Mode> {
+  const row = await first<{ value: string }>(db, "SELECT value FROM settings WHERE key = 'mode'");
+  return MODES.includes(row?.value as Mode) ? (row?.value as Mode) : 'ask';
+}
+
+export async function setMode(db: Db, mode: Mode): Promise<void> {
+  await db.run(
+    "INSERT INTO settings (key, value) VALUES ('mode', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    mode,
+  );
+}
+
+// ---------- approvals ----------
+
+export interface Approval {
+  id: string;
+  account_id: string;
+  tool: string;
+  action: string;
+  summary: string;
+  details: string;
+  status: 'pending' | 'approved' | 'denied' | 'running' | 'done' | 'failed';
+  created_at: number;
+  expires_at: number;
+}
+
+export async function createApproval(
+  db: Db,
+  keys: Keys,
+  a: Omit<Approval, 'status' | 'created_at'> & { call: unknown },
+): Promise<void> {
+  const { ciphertext, iv } = await encrypt(keys, JSON.stringify(a.call), a.id);
+  await db.run(
+    `INSERT INTO approvals (id, account_id, tool, call_ciphertext, call_iv, action, summary, details, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    a.id,
+    a.account_id,
+    a.tool,
+    ciphertext,
+    iv,
+    a.action,
+    a.summary,
+    a.details,
+    Date.now(),
+    a.expires_at,
+  );
+}
+
+export function getApproval(db: Db, id: string): Promise<Approval | undefined> {
+  return first<Approval>(
+    db,
+    'SELECT id, account_id, tool, action, summary, details, status, created_at, expires_at FROM approvals WHERE id = ?',
+    id,
+  );
+}
+
+export type PendingApproval = Approval & { label: string; provider: string; display_name: string };
+
+export async function pendingApprovals(db: Db): Promise<PendingApproval[]> {
+  await db.run('DELETE FROM approvals WHERE created_at < ?', Date.now() - 7 * 24 * 3600_000);
+  return db.all<PendingApproval>(
+    `SELECT p.id, p.account_id, p.tool, p.action, p.summary, p.details, p.status, p.created_at, p.expires_at,
+       a.label, a.provider, a.display_name
+     FROM approvals p JOIN accounts a ON a.id = p.account_id
+     WHERE p.status = 'pending' AND p.expires_at >= ? ORDER BY p.created_at`,
+    Date.now(),
+  );
+}
+
+/** Moves a pending approval to approved or denied. Only one decision wins. */
+export async function decideApproval(db: Db, id: string, decision: 'approved' | 'denied'): Promise<boolean> {
+  return (
+    (await db.run(
+      "UPDATE approvals SET status = ? WHERE id = ? AND status = 'pending' AND expires_at >= ?",
+      decision,
+      id,
+      Date.now(),
+    )) === 1
+  );
+}
+
+/** Claims an approved call to run it. Returns the call once; a second caller gets undefined. */
+export async function takeApprovedCall(db: Db, keys: Keys, id: string): Promise<unknown | undefined> {
+  const row = await first<{ call_ciphertext: string; call_iv: string }>(
+    db,
+    "UPDATE approvals SET status = 'running' WHERE id = ? AND status = 'approved' RETURNING call_ciphertext, call_iv",
+    id,
+  );
+  return row && JSON.parse(await decrypt(keys, row.call_ciphertext, row.call_iv, id));
+}
+
+export async function finishApproval(
+  db: Db,
+  keys: Keys,
+  id: string,
+  ok: boolean,
+  result: unknown,
+): Promise<void> {
+  const { ciphertext, iv } = await encrypt(keys, JSON.stringify(result), `${id}:result`);
+  await db.run(
+    'UPDATE approvals SET status = ?, result_ciphertext = ?, result_iv = ? WHERE id = ?',
+    ok ? 'done' : 'failed',
+    ciphertext,
+    iv,
+    id,
+  );
+}
+
+export async function approvalResult(db: Db, keys: Keys, id: string): Promise<unknown | undefined> {
+  const row = await first<{ result_ciphertext: string | null; result_iv: string | null }>(
+    db,
+    'SELECT result_ciphertext, result_iv FROM approvals WHERE id = ?',
+    id,
+  );
+  if (!row?.result_ciphertext || !row.result_iv) return undefined;
+  return JSON.parse(await decrypt(keys, row.result_ciphertext, row.result_iv, `${id}:result`));
+}
+
+// ---------- jobs for the Mac ----------
+
+export async function createJob(
+  db: Db,
+  keys: Keys,
+  j: { id: string; account_id: string; op: string; args: unknown },
+): Promise<void> {
+  const { ciphertext, iv } = await encrypt(keys, JSON.stringify(j.args), j.id);
+  await db.run(
+    'INSERT INTO jobs (id, account_id, op, args_ciphertext, args_iv, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    j.id,
+    j.account_id,
+    j.op,
+    ciphertext,
+    iv,
+    Date.now(),
+  );
+}
+
+/** Hands the oldest queued job to one Mac. A job is handed out once. */
+export async function takeJob(
+  db: Db,
+  keys: Keys,
+): Promise<{ id: string; account_id: string; op: string; args: unknown } | undefined> {
+  await db.run('DELETE FROM jobs WHERE created_at < ?', Date.now() - 24 * 3600_000);
+  const row = await first<{
+    id: string;
+    account_id: string;
+    op: string;
+    args_ciphertext: string;
+    args_iv: string;
+  }>(
+    db,
+    `UPDATE jobs SET status = 'running', taken_at = ?
+     WHERE id = (SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at LIMIT 1) AND status = 'queued'
+     RETURNING id, account_id, op, args_ciphertext, args_iv`,
+    Date.now(),
+  );
+  if (!row) return undefined;
+  return {
+    id: row.id,
+    account_id: row.account_id,
+    op: row.op,
+    args: JSON.parse(await decrypt(keys, row.args_ciphertext, row.args_iv, row.id)),
+  };
+}
+
+/** Drops a job nobody has taken yet. Returns false if a Mac already took it. */
+export async function cancelJob(db: Db, id: string): Promise<boolean> {
+  return (await db.run("DELETE FROM jobs WHERE id = ? AND status = 'queued'", id)) === 1;
+}
+
+export async function finishJob(
+  db: Db,
+  keys: Keys,
+  id: string,
+  ok: boolean,
+  result: unknown,
+): Promise<boolean> {
+  const { ciphertext, iv } = await encrypt(keys, JSON.stringify(result), `${id}:result`);
+  return (
+    (await db.run(
+      "UPDATE jobs SET status = ?, result_ciphertext = ?, result_iv = ? WHERE id = ? AND status = 'running'",
+      ok ? 'done' : 'failed',
+      ciphertext,
+      iv,
+      id,
+    )) === 1
+  );
+}
+
+export async function jobOutcome(
+  db: Db,
+  keys: Keys,
+  id: string,
+): Promise<{ status: string; account_id: string; result?: unknown } | undefined> {
+  const row = await first<{
+    status: string;
+    account_id: string;
+    result_ciphertext: string | null;
+    result_iv: string | null;
+  }>(db, 'SELECT status, account_id, result_ciphertext, result_iv FROM jobs WHERE id = ?', id);
+  if (!row) return undefined;
+  const result =
+    row.result_ciphertext && row.result_iv
+      ? JSON.parse(await decrypt(keys, row.result_ciphertext, row.result_iv, `${id}:result`))
+      : undefined;
+  return { status: row.status, account_id: row.account_id, result };
+}
+
+// ---------- paired Macs ----------
+
+export async function saveDevice(db: Db, tokenHash: string, name: string): Promise<void> {
+  await db.run(
+    'INSERT INTO devices (token_hash, name, created_at) VALUES (?, ?, ?)',
+    tokenHash,
+    name,
+    Date.now(),
+  );
+}
+
+export async function touchDevice(db: Db, tokenHash: string): Promise<boolean> {
+  return (
+    (await db.run('UPDATE devices SET last_seen_at = ? WHERE token_hash = ?', Date.now(), tokenHash)) === 1
+  );
+}
+
+export function listDevices(db: Db) {
+  return db.all<{ token_hash: string; name: string; created_at: number; last_seen_at: number | null }>(
+    'SELECT token_hash, name, created_at, last_seen_at FROM devices ORDER BY created_at',
+  );
+}
+
+export async function deleteDevice(db: Db, tokenHash: string): Promise<void> {
+  await db.run('DELETE FROM devices WHERE token_hash = ?', tokenHash);
+}
+
+export async function saveAccountRow(db: Db, a: Omit<Account, 'created_at'>): Promise<void> {
+  await db.run(
+    `INSERT INTO accounts (id, provider, label, external_id, display_name, status, scopes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    a.id,
+    a.provider,
+    a.label,
+    a.external_id,
+    a.display_name,
+    a.status,
+    a.scopes,
+    Date.now(),
   );
 }
 

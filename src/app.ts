@@ -2,6 +2,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { adminRoutes } from './admin.ts';
+import { agentRoutes } from './agent.ts';
 import type { Env } from './config.ts';
 import { handleRpc } from './mcp.ts';
 import { bearerValid, oauthRoutes, unauthorized } from './oauth.ts';
@@ -44,6 +45,7 @@ export function createApp(getEnv: (c: unknown) => Promise<Env>): Hono<AppEnv> {
 
   oauthRoutes(app);
   adminRoutes(app);
+  agentRoutes(app);
 
   app.post('/mcp', async (c) => {
     if (!(await bearerValid(c))) return unauthorized(c);

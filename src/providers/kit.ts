@@ -21,12 +21,24 @@ export class ToolError extends Error {
   }
 }
 
+/** read: changes nothing. draft: makes a draft only the owner sees. write: changes or sends something. */
+export type ToolKind = 'read' | 'draft' | 'write';
+
+/** One line for the action, one for the summary, and the full details, all in plain words. */
+export interface Preview {
+  action: string;
+  summary: string;
+  details: string;
+}
+
 export interface ToolDef {
   name: string;
   description: string;
   /** Inputs other than `account`, which Switchboard adds itself. */
   input: z.ZodObject;
-  kind: 'read' | 'draft';
+  kind: ToolKind;
+  /** Required for write tools: what the owner sees before approving, and what the result repeats. */
+  preview?(ctx: CallCtx, input: Record<string, unknown>): Promise<Preview>;
   /** Accepts account: "all" and runs once per account. Never set on a tool that writes. */
   allAccounts?: boolean;
   run(ctx: CallCtx, input: Record<string, unknown>): Promise<unknown>;
@@ -49,10 +61,13 @@ export function tool<S extends z.ZodObject>(t: {
   name: string;
   description: string;
   input: S;
-  kind: 'read' | 'draft';
+  kind: ToolKind;
   allAccounts?: boolean;
+  preview?(ctx: CallCtx, input: z.infer<S>): Promise<Preview>;
   run(ctx: CallCtx, input: z.infer<S>): Promise<unknown>;
 }): ToolDef {
+  if (t.kind === 'write' && (!t.preview || t.allAccounts))
+    throw new Error(`${t.name}: a write tool needs a preview and works on one account`);
   return t as unknown as ToolDef;
 }
 
@@ -75,10 +90,15 @@ export interface ApiKeySpec {
   kind: 'api_key';
 }
 
+/** Signed in through a browser on the owner's Mac, which runs this app's tools as jobs. */
+export interface BrowserSpec {
+  kind: 'browser';
+}
+
 export interface Provider {
   id: string;
   displayName: string;
-  auth: OAuthSpec | ApiKeySpec;
+  auth: OAuthSpec | ApiKeySpec | BrowserSpec;
   whoami(ctx: CallCtx): Promise<{ externalId: string; displayName: string }>;
   tools: ToolDef[];
 }
@@ -90,13 +110,15 @@ const inflight = new Map<string, Promise<repo.Credential>>();
 export class CallCtx {
   readonly env: Env;
   readonly provider: Provider;
-  readonly account: Pick<repo.Account, 'id' | 'label'>;
+  readonly account: Pick<repo.Account, 'id' | 'label'> & Partial<repo.Account>;
   private cred?: repo.Credential;
+  /** How long a tool that hands work to the Mac waits for it. 0 queues it and returns at once. */
+  jobWaitMs = 45_000;
 
   constructor(
     env: Env,
     provider: Provider,
-    account: Pick<repo.Account, 'id' | 'label'>,
+    account: Pick<repo.Account, 'id' | 'label'> & Partial<repo.Account>,
     cred?: repo.Credential,
   ) {
     this.env = env;

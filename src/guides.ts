@@ -1,5 +1,6 @@
 // Setup guides for each app. One source: the admin pages render them, and `npm run docs` writes them to
 // docs/providers.md. Steps use a little Markdown: **bold**, `code` and [links](https://...).
+import { GOOGLE_API_SCOPES } from './providers/google/index.ts';
 import { PROVIDERS } from './providers/index.ts';
 
 export interface Step {
@@ -71,7 +72,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
     case 'google':
       return {
         intro:
-          'Connects Gmail, Google Drive and Google Calendar. You create one Google app once, about 15 minutes. After that, each Google account signs in through it in a few clicks.',
+          'Connects Gmail, Drive, Calendar, Docs, Sheets and Slides. You create one Google app once, about 15 minutes. After that, each Google account signs in through it in a few clicks.',
         once: {
           title: 'One-time setup: create your Google app',
           steps: [
@@ -82,7 +83,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
               'Click the project menu at the top of the page, then **New project**. Name it `switchboard`, click **Create**, and check that it is selected at the top before going on.',
             ),
             s(
-              'Open the [API Library](https://console.cloud.google.com/apis/library). Search for each of these and click **Enable**: **Gmail API**, **Google Drive API** and **Google Calendar API**.',
+              'Open the [API Library](https://console.cloud.google.com/apis/library). Search for each of these and click **Enable**: **Gmail API**, **Google Drive API**, **Google Calendar API**, **Google Docs API**, **Google Sheets API** and **Google Slides API**.',
             ),
             s(
               'Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and click **Get started**. Enter the app name `Switchboard` and your email as the support email. Choose **External** as the audience, enter your email as the contact, agree to the policy and click **Create**.',
@@ -99,10 +100,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
                 'openid',
                 'https://www.googleapis.com/auth/userinfo.email',
                 'https://www.googleapis.com/auth/userinfo.profile',
-                'https://www.googleapis.com/auth/gmail.readonly',
-                'https://www.googleapis.com/auth/gmail.compose',
-                'https://www.googleapis.com/auth/drive.readonly',
-                'https://www.googleapis.com/auth/calendar.readonly',
+                ...GOOGLE_API_SCOPES,
               ].join('\n'),
             ),
             s(
@@ -132,7 +130,8 @@ export function guideFor(id: string, at: Place): Guide | undefined {
         },
         notes: [
           'An unverified Google app can be used by up to 100 Google accounts in total, which is plenty for one person.',
-          'Switchboard can read mail, files and calendars, and save Gmail drafts. It never sends email.',
+          'Claude can read and change everything the account can: send mail, edit files, events, Docs, Sheets and Slides, and share or delete files. Whether a change runs at once, waits for your approval, or is refused depends on the mode in **Settings**.',
+          'Connected a Google account before full access arrived? Click **Reconnect** on it once, so Google grants the new permissions.',
         ],
         problems: [
           {
@@ -294,6 +293,49 @@ export function guideFor(id: string, at: Place): Guide | undefined {
           {
             problem: 'Switchboard says Linear rejected the key',
             fix: 'The key was made in another workspace, or was revoked. Create a new one in the right workspace.',
+          },
+        ],
+      };
+
+    case 'instagram':
+      return {
+        intro:
+          "Instagram has no official way to read or send a personal account's messages, so Switchboard signs in the way you do: in a real Chrome window on your Mac, one saved window per account. The Switchboard menu-bar app runs it. This breaks Instagram's rules for automation, so an account can be limited or banned; Switchboard paces every action to lower that risk.",
+        once: {
+          title: 'Set up the Mac once',
+          steps: [
+            s('Install Google Chrome, if it is not installed.'),
+            s('Build and open the Switchboard menu-bar app. The steps are in `mac/README.md`.'),
+            s(
+              "On Switchboard's admin page, open **Settings**, click **Pair a Mac**, and copy the key it shows. It is shown once.",
+            ),
+            s(`In the menu-bar app, paste \`https://${host}\` and the key, then click **Connect**.`),
+          ],
+        },
+        each: {
+          title: 'Add each Instagram account',
+          steps: [
+            s(
+              "On Switchboard's Accounts page, in the Instagram card, type a name such as `Binary Heart main` and the account's username, then click **Add**.",
+            ),
+            s(
+              'In the menu-bar app, click **Sign in** next to the account. A Chrome window opens on Instagram: sign in as that account, including any code Instagram asks for, then close the window.',
+            ),
+            s('The account turns **Active**. Claude can now use it.'),
+          ],
+        },
+        notes: [
+          'Claude can read the inbox and threads, send a message with an optional picture, and like a post. Sending and liking follow the mode you set in Settings.',
+          'The Mac must be awake with the menu-bar app running. Work that arrives while it sleeps waits and runs when it wakes.',
+        ],
+        problems: [
+          {
+            problem: 'The account shows **Needs sign-in**',
+            fix: 'Instagram signed the browser out. Click **Sign in** in the menu-bar app and sign in again.',
+          },
+          {
+            problem: 'Claude says the Mac could not do it because Instagram showed a check',
+            fix: 'Instagram asked to confirm it is you. Open the account in the menu-bar app, finish the check, and wait a day before sending more.',
           },
         ],
       };

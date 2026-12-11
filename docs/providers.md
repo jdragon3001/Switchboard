@@ -6,13 +6,13 @@ Each app has a guide below. The same guides appear in Switchboard's admin page, 
 
 ## Google
 
-Connects Gmail, Google Drive and Google Calendar. You create one Google app once, about 15 minutes. After that, each Google account signs in through it in a few clicks.
+Connects Gmail, Drive, Calendar, Docs, Sheets and Slides. You create one Google app once, about 15 minutes. After that, each Google account signs in through it in a few clicks.
 
 ### One-time setup: create your Google app
 
 1. Sign in to [Google Cloud console](https://console.cloud.google.com) with any Google account. It needn't be one you will connect.
 2. Click the project menu at the top of the page, then **New project**. Name it `switchboard`, click **Create**, and check that it is selected at the top before going on.
-3. Open the [API Library](https://console.cloud.google.com/apis/library). Search for each of these and click **Enable**: **Gmail API**, **Google Drive API** and **Google Calendar API**.
+3. Open the [API Library](https://console.cloud.google.com/apis/library). Search for each of these and click **Enable**: **Gmail API**, **Google Drive API**, **Google Calendar API**, **Google Docs API**, **Google Sheets API** and **Google Slides API**.
 4. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and click **Get started**. Enter the app name `Switchboard` and your email as the support email. Choose **External** as the audience, enter your email as the contact, agree to the policy and click **Create**.
 5. Open the **Branding** tab. Set the app home page to `https://<host>`, the privacy policy to `https://<host>/privacy` and the terms of service to `https://<host>/terms`. Under **Authorized domains**, add `<host without its first part>`. Click **Save**. Google won't publish the app without these.
 6. Open the **Audience** tab. Click **Publish app**, then **Confirm**, so the status reads **In production**. In Testing mode, Google signs your accounts out every 7 days.
@@ -22,10 +22,12 @@ Connects Gmail, Google Drive and Google Calendar. You create one Google app once
    openid
    https://www.googleapis.com/auth/userinfo.email
    https://www.googleapis.com/auth/userinfo.profile
-   https://www.googleapis.com/auth/gmail.readonly
-   https://www.googleapis.com/auth/gmail.compose
-   https://www.googleapis.com/auth/drive.readonly
-   https://www.googleapis.com/auth/calendar.readonly
+   https://mail.google.com/
+   https://www.googleapis.com/auth/drive
+   https://www.googleapis.com/auth/calendar
+   https://www.googleapis.com/auth/documents
+   https://www.googleapis.com/auth/spreadsheets
+   https://www.googleapis.com/auth/presentations
    ```
 
 8. Open the **Clients** tab and click **Create client**. Choose **Web application** and name it `Switchboard`. Under **Authorized redirect URIs**, add `https://<host>/callback/google`. If you also run Switchboard on your own computer, add `http://localhost:8787/callback/google` too. Click **Create**.
@@ -41,7 +43,8 @@ Connects Gmail, Google Drive and Google Calendar. You create one Google app once
 5. You are back on Switchboard with the account marked **Active**. Click **Test** to check it.
 
 - An unverified Google app can be used by up to 100 Google accounts in total, which is plenty for one person.
-- Switchboard can read mail, files and calendars, and save Gmail drafts. It never sends email.
+- Claude can read and change everything the account can: send mail, edit files, events, Docs, Sheets and Slides, and share or delete files. Whether a change runs at once, waits for your approval, or is refused depends on the mode in **Settings**.
+- Connected a Google account before full access arrived? Click **Reconnect** on it once, so Google grants the new permissions.
 
 ### If something goes wrong
 
@@ -147,6 +150,31 @@ Connects a Linear workspace with a read-only personal API key. A key works in on
 
 - You can't create an API key: A workspace admin has turned off member keys under **Settings** → **Administration** → **API**. Ask an admin to allow them.
 - Switchboard says Linear rejected the key: The key was made in another workspace, or was revoked. Create a new one in the right workspace.
+
+## Instagram
+
+Instagram has no official way to read or send a personal account's messages, so Switchboard signs in the way you do: in a real Chrome window on your Mac, one saved window per account. The Switchboard menu-bar app runs it. This breaks Instagram's rules for automation, so an account can be limited or banned; Switchboard paces every action to lower that risk.
+
+### Set up the Mac once
+
+1. Install Google Chrome, if it is not installed.
+2. Build and open the Switchboard menu-bar app. The steps are in `mac/README.md`.
+3. On Switchboard's admin page, open **Settings**, click **Pair a Mac**, and copy the key it shows. It is shown once.
+4. In the menu-bar app, paste `https://<host>` and the key, then click **Connect**.
+
+### Add each Instagram account
+
+1. On Switchboard's Accounts page, in the Instagram card, type a name such as `Binary Heart main` and the account's username, then click **Add**.
+2. In the menu-bar app, click **Sign in** next to the account. A Chrome window opens on Instagram: sign in as that account, including any code Instagram asks for, then close the window.
+3. The account turns **Active**. Claude can now use it.
+
+- Claude can read the inbox and threads, send a message with an optional picture, and like a post. Sending and liking follow the mode you set in Settings.
+- The Mac must be awake with the menu-bar app running. Work that arrives while it sleeps waits and runs when it wakes.
+
+### If something goes wrong
+
+- The account shows **Needs sign-in**: Instagram signed the browser out. Click **Sign in** in the menu-bar app and sign in again.
+- Claude says the Mac could not do it because Instagram showed a check: Instagram asked to confirm it is you. Open the account in the menu-bar app, finish the check, and wait a day before sending more.
 
 ## Add Switchboard to Claude
 

@@ -215,12 +215,51 @@ export const gmailTools = [
       return createDraft(ctx, input);
     },
   }),
+
+  tool({
+    name: 'gmail_send',
+    description:
+      'Sends an email, or a reply in an existing thread when reply_to_message_id is set. It goes out from this account straight away (or after the owner approves, in ask mode).',
+    kind: 'write',
+    input: z.object({
+      to: z
+        .string()
+        .regex(NO_CRLF)
+        .optional()
+        .describe('Recipients, comma-separated. For a reply, defaults to the sender.'),
+      cc: z.string().regex(NO_CRLF).optional(),
+      subject: z
+        .string()
+        .regex(NO_CRLF)
+        .optional()
+        .describe('For a reply, defaults to "Re: <original subject>".'),
+      body: z.string().describe('Plain-text body.'),
+      reply_to_message_id: z.string().optional().describe('Gmail message id to reply to.'),
+    }),
+    async preview(ctx, input) {
+      const { to, subject } = await compose(ctx, input);
+      return {
+        action: 'Send an email',
+        summary: `From ${ctx.account.display_name ?? ctx.account.label} to ${to} · ${subject ?? '(no subject)'}`,
+        details: `From: ${ctx.account.display_name ?? ctx.account.label}\nTo: ${to}${input.cc ? `\nCc: ${input.cc}` : ''}\nSubject: ${subject ?? ''}\n\n${input.body}`,
+      };
+    },
+    async run(ctx, input) {
+      const { to, subject, message } = await compose(ctx, input);
+      const sent = await ctx.api<{ id: string; threadId: string }>(`${API}/messages/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(message),
+      });
+      return { message_id: sent.id, thread_id: sent.threadId, to, subject, note: 'Sent.' };
+    },
+  }),
 ];
 
-async function createDraft(
-  ctx: CallCtx,
-  input: { to?: string; cc?: string; subject?: string; body: string; reply_to_message_id?: string },
-) {
+type Compose = { to?: string; cc?: string; subject?: string; body: string; reply_to_message_id?: string };
+
+/** Builds the MIME message, filling in the recipient, subject and threading headers for a reply. */
+async function compose(ctx: CallCtx, input: Compose) {
   let to = input.to;
   let subject = input.subject;
   let threadId: string | undefined;
@@ -254,10 +293,15 @@ async function createDraft(
     '',
     bodyB64,
   ].join('\r\n');
+  return { to, subject, message: { raw: b64urlEncodeUtf8(mime), ...(threadId ? { threadId } : {}) } };
+}
+
+async function createDraft(ctx: CallCtx, input: Compose) {
+  const { to, subject, message } = await compose(ctx, input);
   const draft = await ctx.api<{ id: string; message: { id: string; threadId: string } }>(`${API}/drafts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: { raw: b64urlEncodeUtf8(mime), ...(threadId ? { threadId } : {}) } }),
+    body: JSON.stringify({ message }),
   });
   return {
     draft_id: draft.id,

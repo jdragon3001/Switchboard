@@ -1,6 +1,7 @@
 // The owner's admin pages, and the flows that connect accounts.
 import type { Context, Hono } from 'hono';
-import { html } from 'hono/html';
+import { html, raw } from 'hono/html';
+import { decide } from './agent.ts';
 import type { AppEnv } from './app.ts';
 import type { Env } from './config.ts';
 import { randomToken, sha256 } from './crypto.ts';
@@ -8,6 +9,7 @@ import * as repo from './db.ts';
 import { guideFor, placeFor } from './guides.ts';
 import { adminNav, guidePage, infoPage, layout, loginPage, messagePage } from './pages.ts';
 import { PROVIDERS, providerById } from './providers/index.ts';
+import { instagramHandle } from './providers/instagram.ts';
 import { CallCtx, type OAuthSpec, type Provider, ToolError } from './providers/kit.ts';
 import {
   checkCsrf,
@@ -36,10 +38,16 @@ const PENDING_TTL_MS = 10 * 60 * 1000;
 const callbackUrl = (env: Env, provider: string) => `${env.config.PUBLIC_URL}/callback/${provider}`;
 
 const configured = (env: Env, p: Provider) =>
-  p.auth.kind === 'api_key' || (!!p.auth.clientId(env) && !!p.auth.clientSecret(env));
+  p.auth.kind !== 'oauth2' || (!!p.auth.clientId(env) && !!p.auth.clientSecret(env));
 
-const done = (c: Context, msg: string, tone: 'ok' | 'bad' = 'ok') =>
-  c.redirect(`/admin?msg=${encodeURIComponent(msg)}${tone === 'bad' ? '&tone=bad' : ''}`, 303);
+const MODE_TEXT: Record<repo.Mode, [string, string]> = {
+  auto: ['Auto', 'Claude makes changes straight away. Each result names the account and where it went.'],
+  ask: ['Ask every time', 'Each change waits until you approve it here or in the menu-bar app.'],
+  read_only: ['Read-only', 'Claude can search and read, and changes nothing.'],
+};
+
+const done = (c: Context, msg: string, tone: 'ok' | 'bad' = 'ok', page = '/admin') =>
+  c.redirect(`${page}?msg=${encodeURIComponent(msg)}${tone === 'bad' ? '&tone=bad' : ''}`, 303);
 
 /** Requires a signed-in owner and, for form posts, a valid CSRF token. Returns the session or a response. */
 async function guard(
@@ -244,6 +252,91 @@ ${rows.map(
     }
   });
 
+  app.get('/admin/settings', async (c) => {
+    const g = await guard(c, false);
+    if (g instanceof Response) return g;
+    return c.html(
+      await settingsPage(
+        c.var.env,
+        await csrfToken(c.var.env, g.session),
+        c.req.query('msg'),
+        c.req.query('tone') === 'bad',
+      ),
+    );
+  });
+
+  app.post('/admin/mode', async (c) => {
+    const g = await guard(c, true);
+    if (g instanceof Response) return g;
+    const mode = g.form.mode as repo.Mode;
+    if (!repo.MODES.includes(mode)) return done(c, 'Pick a mode.', 'bad', '/admin/settings');
+    await repo.setMode(c.var.env.db, mode);
+    return done(c, `Mode is now ${MODE_TEXT[mode][0]}.`, 'ok', '/admin/settings');
+  });
+
+  app.post('/admin/approvals/:id/:decision', async (c) => {
+    const g = await guard(c, true);
+    if (g instanceof Response) return g;
+    const approve = c.req.param('decision') === 'approve';
+    const status = await decide(c.var.env, c.req.param('id'), approve);
+    const msg =
+      status === 'expired'
+        ? 'That change already expired or was decided.'
+        : approve
+          ? 'Approved. The change ran; Claude sees the result.'
+          : 'Denied. Nothing was changed.';
+    return done(c, msg, status === 'expired' ? 'bad' : 'ok', '/admin/settings');
+  });
+
+  app.post('/admin/devices', async (c) => {
+    const g = await guard(c, true);
+    if (g instanceof Response) return g;
+    const env = c.var.env;
+    const name =
+      String(g.form.name ?? '')
+        .trim()
+        .slice(0, 40) || 'Mac';
+    const token = `sbd_${randomToken()}`;
+    await repo.saveDevice(env.db, await sha256(token), name);
+    return c.html(
+      await settingsPage(env, await csrfToken(env, g.session), undefined, false, { name, token }),
+    );
+  });
+
+  app.post('/admin/devices/:hash/remove', async (c) => {
+    const g = await guard(c, true);
+    if (g instanceof Response) return g;
+    await repo.deleteDevice(c.var.env.db, c.req.param('hash'));
+    return done(c, 'That Mac was unpaired. It can no longer reach Switchboard.', 'ok', '/admin/settings');
+  });
+
+  app.post('/admin/instagram', async (c) => {
+    const g = await guard(c, true);
+    if (g instanceof Response) return g;
+    const env = c.var.env;
+    const label = cleanLabel(g.form.label);
+    const user = instagramHandle.safeParse(g.form.username);
+    if (!label) return done(c, LABEL_HELP, 'bad');
+    if (!user.success) return done(c, 'Type the Instagram username, such as binaryheart.', 'bad');
+    if (await repo.findAccount(env.db, 'instagram', label))
+      return done(c, `Another Instagram account is already named "${label}".`, 'bad');
+    if (await repo.findAccountByExternalId(env.db, 'instagram', user.data))
+      return done(c, `@${user.data} is already added.`, 'bad');
+    await repo.saveAccountRow(env.db, {
+      id: randomToken(12),
+      provider: 'instagram',
+      label,
+      external_id: user.data,
+      display_name: `@${user.data}`,
+      status: 'needs_login',
+      scopes: '',
+    });
+    return done(
+      c,
+      `Added Instagram "${label}" (@${user.data}). Click Sign in next to it in the Switchboard menu-bar app.`,
+    );
+  });
+
   app.post('/admin/revoke-sessions', async (c) => {
     const g = await guard(c, true);
     if (g instanceof Response) return g;
@@ -358,6 +451,7 @@ async function store(
 }
 
 const LOGO: Record<string, [string, string]> = {
+  instagram: ['I', '#d62976'],
   google: ['G', '#4285f4'],
   slack: ['S', '#4a154b'],
   notion: ['N', '#37352f'],
@@ -375,7 +469,11 @@ async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
     const row = (a: (typeof mine)[number]) => html`<div class="row">
   <span class="name">${a.label}</span><span class="sub">${a.display_name}</span>
   <div class="actions">
-    <form method="post" action="/admin/accounts/${a.id}/test">${csrfField}<button class="ghost" type="submit">Test</button></form>
+    ${
+      p.auth.kind === 'browser'
+        ? ''
+        : html`<form method="post" action="/admin/accounts/${a.id}/test">${csrfField}<button class="ghost" type="submit">Test</button></form>`
+    }
     ${
       canOAuth
         ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}<input type="hidden" name="label" value="${a.label}"><button class="ghost" type="submit">Reconnect</button></form>`
@@ -389,17 +487,21 @@ async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
       </div>
     </details>
   </div>
-  <span class="status ${a.status === 'active' ? '' : 'bad'}">${a.status === 'active' ? 'Active' : 'Needs reconnect'}</span>
+  <span class="status ${a.status === 'active' ? '' : 'bad'}">${a.status === 'active' ? 'Active' : a.status === 'needs_login' ? 'Needs sign-in on the Mac' : 'Needs reconnect'}</span>
 </div>`;
     const add =
-      p.auth.kind === 'api_key'
-        ? html`<form method="post" action="/admin/apikey/${p.id}">${csrfField}${labelInput}
+      p.auth.kind === 'browser'
+        ? html`<form method="post" action="/admin/instagram">${csrfField}${labelInput}
+      <input type="text" name="username" placeholder="Username" required maxlength="31" autocomplete="off" aria-label="Instagram username">
+      <button class="primary" type="submit">Add</button></form>`
+        : p.auth.kind === 'api_key'
+          ? html`<form method="post" action="/admin/apikey/${p.id}">${csrfField}${labelInput}
       <input type="password" name="key" placeholder="Paste ${p.displayName} key" required autocomplete="off" aria-label="${p.displayName} key">
       <button class="primary" type="submit">Add</button></form>`
-        : canOAuth
-          ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}${labelInput}
+          : canOAuth
+            ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}${labelInput}
       <button class="primary" type="submit">Connect</button></form>`
-          : html`<p class="hint">${p.displayName} needs a one-time setup first. <a href="/admin/guide/${p.id}">Open the setup guide</a></p>`;
+            : html`<p class="hint">${p.displayName} needs a one-time setup first. <a href="/admin/guide/${p.id}">Open the setup guide</a></p>`;
     return html`<section class="group">
   <div class="group-head"><span class="logo" style="background:${color}">${letter}</span><h2>${p.displayName}</h2>
     <span class="count">${mine.length}</span>
@@ -424,5 +526,76 @@ ${PROVIDERS.map(app)}
   </div>
 </div>`,
     adminNav('accounts', csrf),
+  );
+}
+
+async function settingsPage(
+  env: Env,
+  csrf: string,
+  msg?: string,
+  bad = false,
+  paired?: { name: string; token: string },
+) {
+  const [mode, approvals, devices] = await Promise.all([
+    repo.getMode(env.db),
+    repo.pendingApprovals(env.db),
+    repo.listDevices(env.db),
+  ]);
+  const csrfField = html`<input type="hidden" name="csrf" value="${csrf}">`;
+  const when = (ms: number | null) =>
+    ms ? new Date(ms).toISOString().replace('T', ' ').slice(0, 16) : 'never';
+  return layout(
+    'Settings',
+    html`${msg ? html`<div class="flash ${bad ? 'bad' : ''}" role="status">${msg}</div>` : ''}
+<div class="page-head"><h1>Settings</h1><p>The same settings as the Switchboard menu-bar app</p></div>
+<section class="group">
+  <div class="group-head"><h2>Mode</h2></div>
+  <form class="panel modes" method="post" action="/admin/mode">${csrfField}
+    ${repo.MODES.map(
+      (m) => html`<label><input type="radio" name="mode" value="${m}" ${m === mode ? raw('checked') : ''}>
+      <div><b>${MODE_TEXT[m][0]}</b><span>${MODE_TEXT[m][1]}</span></div></label>`,
+    )}
+    <div><button class="primary" type="submit">Save mode</button></div>
+  </form>
+</section>
+<section class="group">
+  <div class="group-head"><h2>Waiting for you</h2><span class="count">${approvals.length}</span></div>
+  <div class="panel list">
+    ${
+      approvals.length
+        ? approvals.map(
+            (a) => html`<div class="approval">
+      <div><b>${a.action}</b> <span class="muted">· ${providerById(a.provider)?.displayName ?? a.provider} "${a.label}" (${a.display_name})</span></div>
+      <div>${a.summary}</div>
+      <pre>${a.details}</pre>
+      <div class="actions">
+        <form method="post" action="/admin/approvals/${a.id}/approve">${csrfField}<button class="primary" type="submit">Approve</button></form>
+        <form method="post" action="/admin/approvals/${a.id}/deny">${csrfField}<button class="ghost" type="submit">Deny</button></form>
+      </div></div>`,
+          )
+        : html`<div class="empty">Nothing is waiting.</div>`
+    }
+  </div>
+</section>
+<section class="group">
+  <div class="group-head"><h2>Paired Macs</h2><span class="count">${devices.length}</span></div>
+  <div class="panel list">
+    ${
+      paired
+        ? html`<div class="approval"><b>Paste this key into the Switchboard menu-bar app on "${paired.name}". It is shown only once.</b><div class="secret">${paired.token}</div></div>`
+        : ''
+    }
+    ${devices.map(
+      (
+        d,
+      ) => html`<div class="row"><span class="name">${d.name}</span><span class="sub">Last seen ${when(d.last_seen_at)} UTC</span>
+      <div class="actions"><form method="post" action="/admin/devices/${d.token_hash}/remove">${csrfField}<button class="ghost" type="submit">Unpair</button></form></div></div>`,
+    )}
+    <div class="add"><form method="post" action="/admin/devices">${csrfField}
+      <input type="text" name="name" placeholder="Name, e.g. MacBook" maxlength="40" autocomplete="off" aria-label="Mac name">
+      <button class="primary" type="submit">Pair a Mac</button></form></div>
+  </div>
+</section>`,
+    adminNav('settings', csrf),
   );
 }

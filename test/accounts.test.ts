@@ -29,10 +29,7 @@ async function signedIn() {
 
 test('account names can have capitals and spaces, and Claude finds them ignoring case', async () => {
   const { env, post } = await signedIn();
-  assert.match(
-    await post('/admin/apikey/notion', { label: '  Team   Notion ', key: 'good1' }),
-    /Connected/,
-  );
+  assert.match(await post('/admin/apikey/notion', { label: '  Team   Notion ', key: 'good1' }), /Connected/);
   const [a] = await repo.listAccounts(env.db, 'notion');
   assert.equal(a?.label, 'Team Notion');
   const r = await callTool(env, 'notion_search', { account: 'team notion', query: 'x' });

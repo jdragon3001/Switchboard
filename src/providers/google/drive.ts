@@ -55,13 +55,14 @@ export const driveTools = [
     allAccounts: true,
     input: z.object({
       query: z.string().min(1).describe('Words to find in file names or contents.'),
-      type: z.enum(['doc', 'sheet', 'slides', 'folder', 'pdf']).optional(),
+      type: z.enum(['doc', 'sheet', 'slides', 'folder', 'pdf', 'image']).optional(),
       max_results: z.number().int().min(1).max(50).default(20),
       cursor: z.string().optional(),
     }),
     async run(ctx, { query, type, max_results, cursor }) {
       let q = `(name contains ${quote(query)} or fullText contains ${quote(query)}) and trashed = false`;
-      if (type) q += ` and mimeType = ${quote(TYPES[type] as string)}`;
+      if (type === 'image') q += " and mimeType contains 'image/'";
+      else if (type) q += ` and mimeType = ${quote(TYPES[type] as string)}`;
       const p = new URLSearchParams({
         q,
         pageSize: String(max_results),
