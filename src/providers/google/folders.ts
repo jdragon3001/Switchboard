@@ -1,5 +1,5 @@
-// Gmail folders (labels) and the rules that fill them. A folder made here has an address of its own,
-// you+folder-name@…: gmail_send puts it in Reply-To, and one rule files whatever is sent to it.
+// Gmail folders (labels) and the rules that fill them. An email sent into a folder gets a rule for each person it
+// went to, so their answers go to the folder instead of the inbox.
 import { z } from 'zod';
 import { type CallCtx, ToolError, tool } from '../kit.ts';
 
@@ -29,31 +29,37 @@ const rules = async (ctx: CallCtx) =>
 const named = (all: Label[], name: string) =>
   all.find((l) => l.type !== 'system' && l.name.toLowerCase() === name.toLowerCase());
 
-function addressFor(ctx: CallCtx, folder: string): string {
-  const tag = folder
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
-  const [user, domain] = (ctx.account.display_name ?? '').split('@');
-  if (!tag) throw new ToolError('invalid_input', 'A folder name needs at least one plain letter or number.');
-  if (!user || !domain) throw new ToolError('invalid_input', 'This account has no email address.');
-  return `${user}+${tag}@${domain}`;
+/** The plain addresses in "Dana <dana@x.com>, sam@y.com". */
+const addresses = (list: string) => [
+  ...new Set((list.match(/[^\s<>,;:"'()]+@[^\s<>,;:"'()]+/g) ?? []).map((a) => a.toLowerCase())),
+];
+
+const own = (ctx: CallCtx) => ctx.account.display_name?.toLowerCase();
+
+/** Whose answers a folder will collect, after checking that this account may make rules. */
+export function answersFrom(ctx: CallCtx, recipients: string): string[] {
+  ctx.needs([RULES_SCOPE]);
+  return addresses(recipients).filter((a) => a !== own(ctx));
 }
 
-/** The label and reply address of a folder made with gmail_create_folder. */
-export async function folderFor(ctx: CallCtx, name: string): Promise<{ id: string; address: string }> {
-  const address = addressFor(ctx, name);
+/** Finds or makes the folder, and a rule for each recipient who has none there. Runs before the email goes out, so
+ * a refusal means nothing was sent. */
+export async function prepareFolder(ctx: CallCtx, name: string, recipients: string): Promise<string> {
+  const people = answersFrom(ctx, recipients);
   const [all, existing] = await Promise.all([labels(ctx), rules(ctx)]);
-  const label = named(all, name);
-  const rule = existing.find(
-    (r) => r.criteria?.to === address && r.action?.addLabelIds?.includes(label?.id ?? ''),
+  const label = named(all, name) ?? (await post<Label>(ctx, 'labels', { name }));
+  const covered = new Set(
+    existing
+      .filter((r) => r.action?.addLabelIds?.includes(label.id))
+      .flatMap((r) => addresses(String(r.criteria?.from ?? ''))),
   );
-  if (!label || !rule)
-    throw new ToolError(
-      'invalid_input',
-      `"${name}" is not a folder that collects replies yet. Make it with gmail_create_folder first. Nothing was sent.`,
-    );
-  return { id: label.id, address };
+  const missing = people.filter((a) => !covered.has(a));
+  if (missing.length)
+    await post(ctx, 'settings/filters', {
+      criteria: { from: missing.join(' OR ') },
+      action: { addLabelIds: [label.id], removeLabelIds: ['INBOX', 'SPAM'] },
+    });
+  return label.id;
 }
 
 /** Files a sent email. It has gone out already, so a failure here is told, never thrown: a retry would send twice. */
@@ -80,42 +86,6 @@ const inWords = (c: Record<string, unknown>) =>
     .join(', ');
 
 export const folderTools = [
-  tool({
-    name: 'gmail_create_folder',
-    description:
-      'Makes a Gmail folder that keeps one project apart from the inbox. Pass its name as `folder` to gmail_send: the email is filed there, and every answer goes straight there too and skips the inbox. Safe to call for a folder that exists.',
-    kind: 'write',
-    input: z.object({ name: folder }),
-    async preview(ctx, { name }) {
-      ctx.needs([RULES_SCOPE]);
-      const address = addressFor(ctx, name);
-      return {
-        action: 'Make a Gmail folder',
-        summary: `"${name}" in ${ctx.account.display_name}`,
-        details: `Folder: ${name}\nRule: mail sent to ${address} goes into this folder and skips the inbox and spam.\nEmails Claude sends from this folder ask for answers at that address, which is your own.`,
-      };
-    },
-    async run(ctx, { name }) {
-      ctx.needs([RULES_SCOPE]);
-      const address = addressFor(ctx, name);
-      const [all, existing] = await Promise.all([labels(ctx), rules(ctx)]);
-      const old = existing.find((r) => r.criteria?.to === address);
-      let label = named(all, name);
-      if (old && !(label && old.action?.addLabelIds?.includes(label.id)))
-        throw new ToolError(
-          'invalid_input',
-          `Another folder already collects mail for ${address}. Pick another name.`,
-        );
-      label ??= await post<Label>(ctx, 'labels', { name });
-      if (!old)
-        await post(ctx, 'settings/filters', {
-          criteria: { to: address },
-          action: { addLabelIds: [label.id], removeLabelIds: ['INBOX', 'SPAM'] },
-        });
-      return { folder: label.name, replies_to: address, note: 'Pass this name as `folder` to gmail_send.' };
-    },
-  }),
-
   tool({
     name: 'gmail_create_rule',
     description:

@@ -1542,28 +1542,44 @@ test('a Gmail folder collects the answers to what is sent from it', async () => 
   await repo.setMode(ctx.env.db, 'auto');
   const call = async (name: string, args: object) =>
     out(await callTool(ctx.env, name, { account: 'Work', ...args }));
-  const email = { to: 'dana@x.test', subject: 'Hi', body: 'Hello', folder: 'data brokering' };
+  const email = {
+    to: 'Dana <Dana@x.test>',
+    cc: 'work@example.com, sam@y.test',
+    subject: 'Hi',
+    body: 'Hello',
+  };
 
-  // Without the rule the answers would land in the inbox, so nothing goes out.
-  assert.match((await call('gmail_send', email)).text, /gmail_create_folder first. Nothing was sent/);
-  assert.equal(box.sent, '');
-
-  const made = await call('gmail_create_folder', { name: 'Data brokering' });
-  assert.equal(made.data.replies_to, 'Work+data-brokering@example.com');
-  assert.deepEqual(box.filter, [
-    {
-      id: 'f1',
-      criteria: { to: 'Work+data-brokering@example.com' },
-      action: { addLabelIds: ['L1'], removeLabelIds: ['INBOX', 'SPAM'] },
-    },
-  ]);
-  await call('gmail_create_folder', { name: 'Data brokering' });
-  assert.equal(box.filter.length, 1);
-  assert.match((await call('gmail_create_folder', { name: 'Data-brokering' })).text, /Pick another name/);
-
-  assert.equal((await call('gmail_send', email)).data.note, 'Sent.');
-  assert.match(box.sent, /^Reply-To: Work\+data-brokering@example.com\r$/m);
+  const sent = await call('gmail_send', { ...email, folder: 'Data brokering' });
+  assert.equal(sent.data.note, 'Sent.');
+  assert.doesNotMatch(box.sent, /Reply-To/);
+  const rule = {
+    id: 'f1',
+    criteria: { from: 'dana@x.test OR sam@y.test' },
+    action: { addLabelIds: ['L1'], removeLabelIds: ['INBOX', 'SPAM'] },
+  };
+  assert.deepEqual(box.filter, [rule]);
   assert.deepEqual(box.modified, [{ addLabelIds: ['L1'] }]);
+
+  // The same people again need no second rule, and the folder is found whatever its capitals.
+  await call('gmail_send', { ...email, folder: 'data brokering' });
+  assert.deepEqual(box.filter, [rule]);
+  assert.equal(box.labels.length, 2);
+});
+
+test('an email for a folder is not sent when its rule cannot be made', async () => {
+  const { box, route } = MAILBOX();
+  const ctx = await setup([
+    (req) =>
+      req.method === 'POST' && req.url.endsWith('/settings/filters')
+        ? json({ error: { message: 'Too many filters' } }, 400)
+        : undefined,
+    route,
+  ]);
+  await addAccount(ctx, 'google', 'Work', fresh('w'));
+  await repo.setMode(ctx.env.db, 'auto');
+  const args = { account: 'Work', to: 'dana@x.test', subject: 's', body: 'b', folder: 'Brokers' };
+  assert.match(out(await callTool(ctx.env, 'gmail_send', args)).text, /Too many filters/);
+  assert.equal(box.sent, '');
 });
 
 test('Gmail rules are made, listed in plain words, and deleted', async () => {
@@ -1600,7 +1616,7 @@ test('an account connected before the new permissions keeps working, except wher
     out(await callTool(ctx.env, name, { account: 'Work', ...args }));
   assert.equal((await call('gmail_send', { to: 'a@x.test', subject: 's', body: 'b' })).data.note, 'Sent.');
   for (const [name, args] of [
-    ['gmail_create_folder', { name: 'X' }],
+    ['gmail_send', { to: 'a@x.test', subject: 's', body: 'b', folder: 'X' }],
     ['contacts_find', { query: 'dana' }],
   ] as const)
     assert.match((await call(name, args)).text, /^needs_reauth: .*Reconnect/);

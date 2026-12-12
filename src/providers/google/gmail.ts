@@ -12,7 +12,7 @@ import {
   untrusted,
 } from '../../text.ts';
 import { type CallCtx, type FileArg, fileRef, filesArg, type StoredFile, ToolError, tool } from '../kit.ts';
-import { fileSent, folderFor } from './folders.ts';
+import { answersFrom, fileSent, prepareFolder } from './folders.ts';
 
 const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const UPLOAD = 'https://gmail.googleapis.com/upload/gmail/v1/users/me';
@@ -285,28 +285,28 @@ export const gmailTools = [
         .min(1)
         .optional()
         .describe(
-          'A folder made with gmail_create_folder, to keep this email and every answer out of the inbox. Pass it again on each reply in that folder.',
+          'Gmail folder for this email, made if needed, to keep a project such as outreach out of the inbox. Everything these recipients send from then on also goes there and skips the inbox. Pass it again on each reply in that folder.',
         ),
     }),
     async preview(ctx, input) {
       const { to, subject } = await compose(ctx, input);
-      const folder = input.folder ? await folderFor(ctx, input.folder) : undefined;
+      const people = input.folder ? answersFrom(ctx, `${to},${input.cc ?? ''}`) : [];
       return {
         action: 'Send an email',
         summary: `From ${ctx.account.display_name ?? ctx.account.label} to ${to} · ${subject ?? '(no subject)'}`,
-        details: `From: ${ctx.account.display_name ?? ctx.account.label}\nTo: ${to}${input.cc ? `\nCc: ${input.cc}` : ''}\nSubject: ${subject ?? ''}${folder ? `\nFolder: ${input.folder} (answers come back to ${folder.address})` : ''}${input.files ? `\n${await fileLines(ctx.env, input.files)}` : ''}\n\n${input.body}`,
+        details: `From: ${ctx.account.display_name ?? ctx.account.label}\nTo: ${to}${input.cc ? `\nCc: ${input.cc}` : ''}\nSubject: ${subject ?? ''}${input.folder ? `\nFolder: ${input.folder}. From now on, mail from ${people.join(', ')} goes there and skips the inbox.` : ''}${input.files ? `\n${await fileLines(ctx.env, input.files)}` : ''}\n\n${input.body}`,
       };
     },
     async run(ctx, input) {
-      const folder = input.folder ? await folderFor(ctx, input.folder) : undefined;
-      const { to, subject, mime, threadId } = await compose(ctx, { ...input, replyTo: folder?.address });
+      const { to, subject, mime, threadId } = await compose(ctx, input);
+      const folder = input.folder && (await prepareFolder(ctx, input.folder, `${to},${input.cc ?? ''}`));
       const sent = await submit<{ id: string; threadId: string }>(
         ctx,
         'messages/send',
         await mime(),
         threadId,
       );
-      const filed = folder && (await fileSent(ctx, sent.id, folder.id));
+      const filed = folder && (await fileSent(ctx, sent.id, folder));
       const note =
         filed === false ? 'Sent, but it could not be put in the folder. Do not send it again.' : 'Sent.';
       return { message_id: sent.id, thread_id: sent.threadId, to, subject, folder: input.folder, note };
@@ -317,7 +317,6 @@ export const gmailTools = [
 type Compose = { to?: string; cc?: string; subject?: string; body: string } & {
   reply_to_message_id?: string;
   files?: FileArg[];
-  replyTo?: string;
 };
 
 const word = (t: string) => `=?UTF-8?B?${b64Utf8(t)}?=`;
@@ -394,7 +393,6 @@ async function compose(ctx: CallCtx, input: Compose) {
       return [
         `To: ${to}`,
         ...(input.cc ? [`Cc: ${input.cc}`] : []),
-        ...(input.replyTo ? [`Reply-To: ${input.replyTo}`] : []),
         `Subject: ${word(subject ?? '')}`,
         ...extra,
         'MIME-Version: 1.0',
