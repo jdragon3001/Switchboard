@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sha256 } from '../src/crypto.ts';
 import * as repo from '../src/db.ts';
-import { callTool } from '../src/mcp.ts';
+import { callTool, listTools } from '../src/mcp.ts';
+import { GOOGLE_API_SCOPES } from '../src/providers/google/index.ts';
 import { csrfFrom, form, json, login, setup } from './helpers.ts';
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
@@ -25,7 +26,7 @@ const sendRoute = async (req: Request) => {
   if (u.pathname.endsWith('/messages/send')) return json({ id: 's1', threadId: 't1' });
 };
 
-async function withGoogle(ctx: Ctx) {
+async function withGoogle(ctx: Ctx, scopes = GOOGLE_API_SCOPES.join(' ')) {
   await repo.saveAccount(
     ctx.env.db,
     ctx.env.keys,
@@ -35,7 +36,7 @@ async function withGoogle(ctx: Ctx) {
       label: 'Foundry',
       external_id: 'x',
       display_name: 'jack@foundry.test',
-      scopes: '',
+      scopes,
     },
     'oauth2',
     { access_token: 't', refresh_token: 'r', expires_at: Date.now() + 3600_000 },
@@ -188,4 +189,72 @@ test('the admin settings page sets the mode, pairs a Mac once, and adds Instagra
   const [ig] = await repo.listAccounts(ctx.env.db, 'instagram');
   assert.equal(ig?.external_id, 'binaryheart');
   assert.equal(ig?.status, 'needs_login');
+});
+
+test('read-only mode hides and refuses drafts too', async () => {
+  const ctx = await setup();
+  await withGoogle(ctx);
+  await repo.setMode(ctx.env.db, 'read_only');
+  assert.ok(!(await listTools(ctx.env)).some((t) => (t as { name: string }).name === 'gmail_create_draft'));
+  const r = await callTool(ctx.env, 'gmail_create_draft', {
+    account: 'Foundry',
+    to: 'a@x.test',
+    subject: 's',
+    body: 'b',
+  });
+  assert.match((r.content as { text: string }[])[0]?.text ?? '', /^permission_disabled/);
+});
+
+test('a Google account connected with less access is sent to reconnect, before any approval', async () => {
+  const ctx = await setup();
+  await withGoogle(ctx, 'openid https://www.googleapis.com/auth/gmail.readonly');
+  const r = await callTool(ctx.env, 'gmail_send', {
+    account: 'Foundry',
+    to: 'a@x.test',
+    subject: 's',
+    body: 'b',
+  });
+  assert.match((r.content as { text: string }[])[0]?.text ?? '', /^needs_reauth: .*less access.*Reconnect/);
+  assert.equal((await repo.pendingApprovals(ctx.env.db)).length, 0);
+});
+
+test('a job cut off on the Mac is reported as uncertain, and an empty poll stays under 50 queries', async () => {
+  const ctx = await setup();
+  await pair(ctx);
+  await repo.createJob(ctx.env.db, ctx.env.keys, { id: 'jb_lost', account_id: 'x', op: 'post', args: {} });
+  await repo.takeJob(ctx.env.db, ctx.env.keys);
+  await ctx.env.db.run('UPDATE jobs SET taken_at = ?', Date.now() - 3600_000);
+  const r = await callTool(ctx.env, 'switchboard_check', { id: 'jb_lost' });
+  assert.match((r.content as { text: string }[])[0]?.text ?? '', /may or may not have gone through/);
+
+  let queries = 0;
+  const { all, run } = ctx.env.db;
+  ctx.env.db.all = (...a) => {
+    queries++;
+    return all.apply(ctx.env.db, a) as never;
+  };
+  ctx.env.db.run = (...a) => {
+    queries++;
+    return run.apply(ctx.env.db, a);
+  };
+  await agent(ctx, '/agent/jobs?wait=5');
+  // 5 seconds use at most this many, so the longest poll (25 s) uses about 15.
+  assert.ok(queries <= 6, `${queries} queries`);
+});
+
+test('an approved change that is still running is never called waiting for approval', async () => {
+  const ctx = await setup();
+  await withGoogle(ctx);
+  await repo.createApproval(ctx.env.db, ctx.env.keys, {
+    id: 'ap_run',
+    account_id: 'g1',
+    tool: 'gmail_send',
+    action: 'Send an email',
+    summary: 's',
+    details: 'd',
+    expires_at: Date.now() - 3600_000,
+    call: {},
+  });
+  await ctx.env.db.run("UPDATE approvals SET status = 'running'");
+  assert.equal(text(await callTool(ctx.env, 'switchboard_check', { id: 'ap_run' })).status, 'unknown');
 });

@@ -4,13 +4,18 @@
 // would be a duplicate.
 // Logs the job id, op and outcome only: never captions, comments, messages, tokens or usernames.
 import { createWriteStream } from 'node:fs';
+import { lookup } from 'node:dns/promises';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { BlockList, isIP } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Unauthorized, type Api, type Job, type JobOutcome } from './api.ts';
 import { Blocked, NeedsLogin, NotSupported, type Driver, type Folder } from './driver.ts';
+
+// The Worker calls a job lost after 40 minutes; deleting many stories is the slowest one.
+const JOB_TIMEOUT_MS = 20 * 60_000;
 
 export interface RunnerOptions {
   api: Api;
@@ -23,6 +28,9 @@ export interface RunnerOptions {
   waitSeconds?: number;
   retryDelayMs?: number;
   maxMediaBytes?: number;
+  jobTimeoutMs?: number;
+  // Looks up a host's addresses; tests replace it.
+  resolve?: (host: string) => Promise<string[]>;
 }
 
 interface Media {
@@ -37,6 +45,15 @@ function shortMessage(e: unknown): string {
 }
 
 class BadArgs extends Error {}
+
+// Addresses inside this Mac or its network. A link to one could pull a private page into a public post.
+const PRIVATE = new BlockList();
+for (const [net, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3],
+] as const) PRIVATE.addSubnet(net, bits, 'ipv4');
+for (const [net, bits] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) PRIVATE.addSubnet(net, bits, 'ipv6');
+const isPrivate = (ip: string) => isIP(ip) === 0 || PRIVATE.check(ip, isIP(ip) === 6 ? 'ipv6' : 'ipv4');
 
 const asString = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
 const asLimit = (v: unknown, fallback: number) =>
@@ -72,6 +89,25 @@ export function createRunner(o: RunnerOptions) {
   const base = o.baseUrl.replace(/\/+$/, '');
   const mediaPrefix = `${base}/agent/media/`;
   const maxBytes = o.maxMediaBytes ?? 100 * 1024 * 1024;
+  const resolve = o.resolve ?? (async (host: string) => (await lookup(host, { all: true })).map((a) => a.address));
+
+  // Follows redirects one at a time, so each hop is checked too.
+  async function fetchPublic(link: string): Promise<Response> {
+    let url = new URL(link);
+    for (let hop = 0; hop < 6; hop++) {
+      if (url.protocol !== 'https:') throw new Error('media url must be https');
+      const host = url.hostname.replace(/^\[|\]$/g, '');
+      const addresses = isIP(host) ? [host] : await resolve(host);
+      if (!addresses.length || addresses.some(isPrivate)) throw new Error('media url points inside a private network');
+      const res = await fetchImpl(url.toString(), { redirect: 'manual', signal: AbortSignal.timeout(120_000) });
+      const to = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+      if (!to) return res;
+      await res.body?.cancel();
+      url = new URL(to, url);
+    }
+    throw new Error('media url redirects too often');
+  }
+
   const chains = new Map<string, Promise<unknown>>();
   const inflight = new Set<Promise<unknown>>();
 
@@ -83,11 +119,13 @@ export function createRunner(o: RunnerOptions) {
       const paths: string[] = [];
       for (const [i, m] of items.entries()) {
         const own = m.url.startsWith(mediaPrefix);
-        if (!/^https:\/\//i.test(m.url) && !own) throw new Error('media url must be https');
-        const res = await fetchImpl(m.url, {
-          headers: own ? { authorization: `Bearer ${o.token}` } : {},
-          signal: AbortSignal.timeout(120_000),
-        });
+        const res = own
+          ? await fetchImpl(m.url, {
+              headers: { authorization: `Bearer ${o.token}` },
+              redirect: 'error',
+              signal: AbortSignal.timeout(120_000),
+            })
+          : await fetchPublic(m.url);
         if (!res.ok || !res.body) throw new Error(`media download failed (HTTP ${res.status})`);
         if (Number(res.headers.get('content-length') ?? 0) > maxBytes) throw new Error('media too large');
         const type = res.headers.get('content-type') ?? '';
@@ -127,8 +165,8 @@ export function createRunner(o: RunnerOptions) {
     const id = job.account_id;
     const args = job.args ?? {};
     const owner = handle(job.username ?? '');
-    o.driver.expectOwner(id, owner);
     try {
+      o.driver.expectOwner(id, owner);
       switch (job.op) {
         case 'read_inbox':
           return { ok: true, result: { threads: await o.driver.readInbox(id, asLimit(args.limit, 20), asFolder(args.folder)) } };
@@ -248,6 +286,22 @@ export function createRunner(o: RunnerOptions) {
     }
   }
 
+  // A job that hangs must not block the account's next ones. Closing its Chrome ends whatever it was doing.
+  async function withTimeout(job: Job): Promise<JobOutcome> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<JobOutcome>((r) => {
+      timer = setTimeout(async () => {
+        await o.driver.stop(job.account_id).catch(() => {});
+        r({ ok: false, error: `${job.op}: took too long and was stopped; it may or may not have gone through, so it was not retried` });
+      }, o.jobTimeoutMs ?? JOB_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([execute(job), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function postWithRetry(jobId: string, outcome: JobOutcome) {
     const delay = o.retryDelayMs ?? 2000;
     for (let attempt = 1; ; attempt++) {
@@ -265,7 +319,7 @@ export function createRunner(o: RunnerOptions) {
   function handleJob(job: Job): Promise<void> {
     const prev = chains.get(job.account_id) ?? Promise.resolve();
     const run = prev.then(async () => {
-      const outcome = await execute(job);
+      const outcome = await withTimeout(job);
       log(`job ${job.id} ${job.op} ${outcome.ok ? 'ok' : `failed${outcome.code ? ` (${outcome.code})` : ''}`}`);
       await postWithRetry(job.id, outcome).catch((e) => log(`job ${job.id} result not delivered: ${shortMessage(e)}`));
     });

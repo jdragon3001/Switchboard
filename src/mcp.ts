@@ -21,7 +21,9 @@ const INSTRUCTIONS =
 
 const APPROVAL_TTL_MS = 10 * 60 * 1000;
 const WAIT_MS = 45_000;
-const POLL_MS = 1500;
+const POLL_MS = 2500;
+// A change runs for a minute or two at most, so one still running this long after its approval expired was cut off.
+const RUN_LOST_MS = 10 * 60 * 1000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Rpc = { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: Record<string, unknown> };
@@ -100,7 +102,7 @@ export async function listTools(env: Env) {
   for (const p of PROVIDERS) {
     const labels = accounts.filter((a) => a.provider === p.id).map((a) => a.label);
     if (labels.length === 0) continue;
-    for (const t of p.tools) if (!(readOnly && t.kind === 'write')) tools.push(describe(p, t, labels));
+    for (const t of p.tools) if (!(readOnly && t.kind !== 'read')) tools.push(describe(p, t, labels));
   }
   return tools;
 }
@@ -257,6 +259,7 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
         'needs_reauth',
         `The ${provider.displayName} account "${a.label}" is signed out on the Mac. Ask the owner to click Sign in next to it in the Switchboard menu-bar app.`,
       );
+    if (tool.kind !== 'read' && (await repo.getMode(env.db)) === 'read_only') throw readOnly();
     if (tool.kind === 'write') {
       const out = await startWrite(env, provider, tool, a, ctx, parsed.data);
       await repo.audit(env.db, {
@@ -305,6 +308,23 @@ const origin = (p: Provider, a: repo.Account) => ({
   account_name: a.display_name,
 });
 
+const readOnly = () =>
+  new ToolError(
+    'permission_disabled',
+    'Switchboard is in read-only mode, so it changes nothing. The owner can change the mode in the Switchboard menu-bar app or on the admin page.',
+  );
+
+/** An account connected before Switchboard asked for more access cannot change anything until it is reconnected. */
+function missingScopes(p: Provider, a: repo.Account): ToolError | undefined {
+  if (p.auth.kind !== 'oauth2') return undefined;
+  const has = new Set((a.scopes ?? '').split(/[\s,]+/));
+  if (p.auth.scopes.filter((s) => s.startsWith('https://')).every((s) => has.has(s))) return undefined;
+  return new ToolError(
+    'needs_reauth',
+    `The ${p.displayName} account "${a.label}" was connected with less access than this needs. Nothing was changed. Ask the owner to open Switchboard's admin page and click Reconnect, leaving every box ticked.`,
+  );
+}
+
 /** Runs a write according to the mode: refuse it, run it, or wait for the owner's approval. */
 async function startWrite(
   env: Env,
@@ -315,16 +335,16 @@ async function startWrite(
   input: Record<string, unknown>,
 ): Promise<object> {
   const mode = await repo.getMode(env.db);
-  if (mode === 'read_only') {
-    throw new ToolError(
-      'permission_disabled',
-      'Switchboard is in read-only mode, so it changes nothing. The owner can change the mode in the Switchboard menu-bar app or on the admin page.',
-    );
-  }
+  if (mode === 'read_only') throw readOnly();
+  const missing = missingScopes(provider, a);
+  if (missing) throw missing;
   const preview = await (tool.preview as NonNullable<ToolDef['preview']>)(ctx, input);
   if (mode === 'auto') {
     const out = await tool.run(ctx, input);
-    return { ...origin(provider, a), done: preview.action, summary: preview.summary, ...(out as object) };
+    // Work for the Mac can come back still queued or running: never call that done.
+    const status = (out as { status?: string }).status;
+    const verb = status === undefined || status === 'done' ? 'done' : 'not_done_yet';
+    return { ...origin(provider, a), [verb]: preview.action, summary: preview.summary, ...(out as object) };
   }
   const id = `ap_${randomToken(12)}`;
   await repo.createApproval(env.db, env.keys, {
@@ -343,15 +363,20 @@ async function startWrite(
 /** Waits for the owner's decision on an approval, runs the call once it is approved, and returns the outcome. */
 export async function awaitApproval(env: Env, id: string, waitMs: number): Promise<object> {
   const deadline = Date.now() + waitMs;
+  let account: repo.Account | undefined;
   for (;;) {
     const ap = await repo.getApproval(env.db, id);
     if (!ap) throw new ToolError('invalid_input', `No change has the id ${id}.`);
-    const a = await repo.getAccount(env.db, ap.account_id);
+    account ??= await repo.getAccount(env.db, ap.account_id);
+    const a = account;
     const p = a && PROVIDERS.find((x) => x.id === a.provider);
     const who = a && p ? origin(p, a) : {};
     const base = { ...who, id, action: ap.action, summary: ap.summary };
-    if (ap.status === 'approved') await runApproved(env, id);
-    else if (ap.status === 'done' || ap.status === 'failed') {
+    if (ap.status === 'approved') {
+      await runApproved(env, id, Math.max(0, deadline - Date.now()));
+      continue;
+    }
+    if (ap.status === 'done' || ap.status === 'failed') {
       const result = await repo.approvalResult(env.db, env.keys, id);
       return {
         ...base,
@@ -367,7 +392,22 @@ export async function awaitApproval(env: Env, id: string, waitMs: number): Promi
         message: 'Nobody approved this within 10 minutes. Nothing was changed.',
       };
     }
+    if (ap.status === 'running' && Date.now() > ap.expires_at + RUN_LOST_MS) {
+      return {
+        ...base,
+        status: 'unknown',
+        message:
+          'The owner approved this, but it was cut off while running, so it may or may not have gone through. Check before doing it again.',
+      };
+    }
     if (Date.now() + POLL_MS > deadline) {
+      if (ap.status === 'running')
+        return {
+          ...base,
+          status: 'running',
+          message:
+            'The owner approved this and it is running. Call switchboard_check with this id in a minute.',
+        };
       return {
         ...base,
         status: 'waiting_for_approval',

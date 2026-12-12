@@ -366,6 +366,7 @@ export async function createApproval(
   a: Omit<Approval, 'status' | 'created_at'> & { call: unknown },
 ): Promise<void> {
   const { ciphertext, iv } = await encrypt(keys, JSON.stringify(a.call), a.id);
+  await db.run('DELETE FROM approvals WHERE created_at < ?', Date.now() - 7 * 24 * 3600_000);
   await db.run(
     `INSERT INTO approvals (id, account_id, tool, call_ciphertext, call_iv, action, summary, details, created_at, expires_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -393,7 +394,6 @@ export function getApproval(db: Db, id: string): Promise<Approval | undefined> {
 export type PendingApproval = Approval & { label: string; provider: string; display_name: string };
 
 export async function pendingApprovals(db: Db): Promise<PendingApproval[]> {
-  await db.run('DELETE FROM approvals WHERE created_at < ?', Date.now() - 7 * 24 * 3600_000);
   return db.all<PendingApproval>(
     `SELECT p.id, p.account_id, p.tool, p.action, p.summary, p.details, p.status, p.created_at, p.expires_at,
        a.label, a.provider, a.display_name
@@ -454,6 +454,11 @@ export async function approvalResult(db: Db, keys: Keys, id: string): Promise<un
 
 // ---------- jobs for the Mac ----------
 
+// The daily caps count the last 24 hours, and the activity of the last week is useful.
+const JOB_KEPT_MS = 8 * 24 * 3600_000;
+// The Mac gives up on a job after 20 minutes, so one still running after this was cut off.
+const JOB_LOST_MS = 40 * 60_000;
+
 export async function createJob(
   db: Db,
   keys: Keys,
@@ -461,6 +466,8 @@ export async function createJob(
 ): Promise<void> {
   const { ciphertext, iv } = await encrypt(keys, JSON.stringify(j.args), j.id);
   const now = Date.now();
+  await db.run('DELETE FROM media WHERE created_at < ?', now - JOB_KEPT_MS);
+  await db.run('DELETE FROM jobs WHERE created_at < ?', now - JOB_KEPT_MS);
   await db.run(
     'INSERT INTO jobs (id, account_id, op, args_ciphertext, args_iv, created_at, not_before) VALUES (?, ?, ?, ?, ?, ?, ?)',
     j.id,
@@ -524,14 +531,12 @@ export function activeMedia(db: Db, id: string) {
   );
 }
 
-/** Hands the oldest queued job to one Mac. A job is handed out once. */
+/** Hands the oldest queued job to one Mac. A job is handed out once. One query, because the Mac's long poll repeats
+ * it and Cloudflare's Free plan allows 50 per request. */
 export async function takeJob(
   db: Db,
   keys: Keys,
 ): Promise<{ id: string; account_id: string; op: string; args: unknown } | undefined> {
-  // Kept 8 days: the daily caps count the last 24 hours, and the activity of the last week is useful.
-  await db.run('DELETE FROM media WHERE created_at < ?', Date.now() - 8 * 24 * 3600_000);
-  await db.run('DELETE FROM jobs WHERE created_at < ?', Date.now() - 8 * 24 * 3600_000);
   const row = await first<{
     id: string;
     account_id: string;
@@ -541,11 +546,12 @@ export async function takeJob(
   }>(
     db,
     `UPDATE jobs SET status = 'running', taken_at = ?
-     WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND not_before <= ? ORDER BY not_before LIMIT 1)
+     WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND not_before <= ? AND created_at >= ? ORDER BY not_before LIMIT 1)
        AND status = 'queued'
      RETURNING id, account_id, op, args_ciphertext, args_iv`,
     Date.now(),
     Date.now(),
+    Date.now() - JOB_KEPT_MS,
   );
   if (!row) return undefined;
   return {
@@ -584,20 +590,28 @@ export async function jobOutcome(
   db: Db,
   keys: Keys,
   id: string,
-): Promise<{ status: string; account_id: string; not_before: number; result?: unknown } | undefined> {
+): Promise<
+  { status: string; account_id: string; not_before: number; lost: boolean; result?: unknown } | undefined
+> {
   const row = await first<{
     status: string;
     account_id: string;
     not_before: number;
+    taken_at: number | null;
     result_ciphertext: string | null;
     result_iv: string | null;
-  }>(db, 'SELECT status, account_id, not_before, result_ciphertext, result_iv FROM jobs WHERE id = ?', id);
+  }>(
+    db,
+    'SELECT status, account_id, not_before, taken_at, result_ciphertext, result_iv FROM jobs WHERE id = ?',
+    id,
+  );
   if (!row) return undefined;
   const result =
     row.result_ciphertext && row.result_iv
       ? JSON.parse(await decrypt(keys, row.result_ciphertext, row.result_iv, `${id}:result`))
       : undefined;
-  return { status: row.status, account_id: row.account_id, not_before: row.not_before, result };
+  const lost = row.status === 'running' && Date.now() - (row.taken_at ?? 0) > JOB_LOST_MS;
+  return { status: row.status, account_id: row.account_id, not_before: row.not_before, lost, result };
 }
 
 // ---------- paired Macs ----------

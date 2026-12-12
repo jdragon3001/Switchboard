@@ -58,10 +58,10 @@ const docs = new Map<Service, Promise<Discovery>>();
 function discovery(ctx: CallCtx, s: Service): Promise<Discovery> {
   let d = docs.get(s);
   if (!d) {
-    d = ctx.env.fetch(`https://www.googleapis.com/discovery/v1/apis/${s}/${SERVICES[s]}/rest`).then((r) => {
-      if (!r.ok)
-        throw new ToolError('upstream_error', `Google's API list for ${s} is unavailable (HTTP ${r.status})`);
-      return r.json() as Promise<Discovery>;
+    // Public, so it goes without the account's token.
+    d = ctx.api<Discovery>(`https://www.googleapis.com/discovery/v1/apis/${s}/${SERVICES[s]}/rest`, {
+      auth: () => ({}),
+      reauthOn401: false,
     });
     d.catch(() => docs.delete(s));
     docs.set(s, d);
@@ -304,14 +304,14 @@ export const apiTools = [
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file_id)}?fields=name,mimeType,thumbnailLink,webViewLink&supportsAllDrives=true`,
       );
       if (!f.thumbnailLink)
-        throw new ToolError('not_supported', `Drive has no picture for ${f.name} (${f.mimeType}).`);
+        throw new ToolError('not_supported', `Drive has no picture for this file (${f.mimeType}).`);
       const res = await ctx.api<Response>(f.thumbnailLink.replace(/=s\d+$/, '=s1600'), {
         as: 'response',
         reauthOn401: false,
       });
       const type = (res.headers.get('Content-Type') ?? 'image/png').split(';')[0] as string;
       return new ImageResult(new Uint8Array(await res.arrayBuffer()), type, {
-        name: f.name,
+        name: untrusted(f.name),
         link: f.webViewLink,
       });
     },

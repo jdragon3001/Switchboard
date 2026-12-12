@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { sha256 } from '../src/crypto.ts';
 import * as repo from '../src/db.ts';
 import { callTool, listTools } from '../src/mcp.ts';
+import { GOOGLE_API_SCOPES } from '../src/providers/google/index.ts';
 import { instagramProvider } from '../src/providers/instagram.ts';
 import { CallCtx } from '../src/providers/kit.ts';
 import { INSTAGRAM_LIMITS, saveLimits } from '../src/providers/limits.ts';
@@ -15,7 +16,14 @@ async function addAccount(ctx: Ctx, provider: string, label: string, cred: repo.
   await repo.saveAccount(
     ctx.env.db,
     ctx.env.keys,
-    { id, provider, label, external_id: `ext-${label}`, display_name: `${label}@example.com`, scopes: '' },
+    {
+      id,
+      provider,
+      label,
+      external_id: `ext-${label}`,
+      display_name: `${label}@example.com`,
+      scopes: GOOGLE_API_SCOPES.join(' '),
+    },
     cred.api_key ? 'api_key' : 'oauth2',
     cred,
   );
@@ -880,6 +888,7 @@ test('a second DM is spaced 4 to 8 minutes after the first, and says when it run
   );
   assert.equal(r.isError, false, r.text);
   assert.equal(r.data.status, 'scheduled');
+  assert.equal(r.data.done, undefined); // queued is not done
   const [, next] = await queued(ctx);
   const gap = (next?.not_before ?? 0) - Date.now();
   assert.ok(gap > 3.9 * 60_000 && gap <= 8 * 60_000, `gap ${gap}`);

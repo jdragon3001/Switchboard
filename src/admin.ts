@@ -44,7 +44,10 @@ const configured = (env: Env, p: Provider) =>
 const MODE_TEXT: Record<repo.Mode, [string, string]> = {
   auto: ['Auto', 'Claude makes changes straight away. Each result names the account and where it went.'],
   ask: ['Ask every time', 'Each change waits until you approve it here or in the menu-bar app.'],
-  read_only: ['Read-only', 'Claude can search and read, and changes nothing.'],
+  read_only: [
+    'Read-only',
+    'Claude can search and read, and changes nothing. Opening an Instagram chat still shows the other person "Seen".',
+  ],
 };
 
 const done = (c: Context, msg: string, tone: 'ok' | 'bad' = 'ok', page = '/admin') =>
@@ -284,7 +287,7 @@ ${rows.map(
       status === 'expired'
         ? 'That change already expired or was decided.'
         : approve
-          ? 'Approved. The change ran; Claude sees the result.'
+          ? 'Approved. Claude sees the result. Instagram actions run on your Mac, so they can take a few minutes.'
           : 'Denied. Nothing was changed.';
     return done(c, msg, status === 'expired' ? 'bad' : 'ok', '/admin/settings');
   });

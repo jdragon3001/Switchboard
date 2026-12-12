@@ -40,6 +40,8 @@ export interface Driver {
   // Message requests. Accepting returns a note when there was nothing to accept.
   acceptRequest(accountId: string, username: string): Promise<string | undefined>;
   deleteRequest(accountId: string, username: string): Promise<void>;
+  /** Closes one account's Chrome, which ends the action it is in. */
+  stop(accountId: string): Promise<void>;
   close(): Promise<void>;
 }
 

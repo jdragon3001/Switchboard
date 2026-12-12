@@ -10,7 +10,7 @@ import { google } from './google/index.ts';
 import { CallCtx, type Preview, type Provider, type ToolDef, ToolError, tool } from './kit.ts';
 import { localTime, plan, timezone } from './limits.ts';
 
-const POLL_MS = 1500;
+const POLL_MS = 2500;
 /** What a job's tool call returns; the rest depends on the action. */
 type JobReply = { id: string; status: string } & Record<string, unknown>;
 
@@ -42,9 +42,11 @@ const override = z
     'Go over the recommended limits (daily cap, spacing, active hours, pause after a block). Set true only after the owner has said so for this action: it raises the risk of Instagram limiting or banning the account.',
   );
 
+const httpsUrl = z.url({ protocol: /^https$/, error: 'a link that starts with https://' });
+
 const mediaItem = z
   .object({
-    url: z.url().optional().describe('A public https link to the picture or video.'),
+    url: httpsUrl.optional().describe('A public https link to the picture or video.'),
     drive_account: z
       .string()
       .optional()
@@ -67,7 +69,6 @@ async function resolveMedia(ctx: CallCtx, items: MediaIn[], jobId?: string): Pro
   const out: Media[] = [];
   for (const m of items) {
     if (m.url) {
-      if (!m.url.startsWith('https://')) throw new ToolError('invalid_input', 'media links must use https');
       out.push({ url: m.url, kind: m.kind ?? kindOf(new URL(m.url).pathname), name: m.url });
       continue;
     }
@@ -148,6 +149,11 @@ export async function awaitJob(env: Env, id: string, waitMs: number): Promise<Jo
         `The Mac could not do it: ${String(r.error ?? 'unknown error').slice(0, 300)}`,
       );
     }
+    if (job.lost)
+      throw new ToolError(
+        'upstream_error',
+        'The Mac was cut off partway through, so this may or may not have gone through. Ask the owner to check Instagram before doing it again.',
+      );
     if (job.status === 'queued' && job.not_before > Date.now() + 5_000) {
       const tz = await timezone(env);
       return {
@@ -293,7 +299,8 @@ export const instagramProvider: Provider = {
     }),
     tool({
       name: 'instagram_read_thread',
-      description: 'Reads the latest messages in the Direct thread with one person.',
+      description:
+        'Reads the latest messages in the Direct thread with one person. This opens the chat, so the person sees "Seen" (except for a request not accepted yet). When a preview is enough, use instagram_read_inbox, which shows nobody anything.',
       kind: 'read',
       input: z.object({ username: handle, limit: z.number().int().min(1).max(100).default(30) }),
       run: (ctx, i) => runJob(ctx, 'read_thread', i),
@@ -306,7 +313,7 @@ export const instagramProvider: Provider = {
       input: z.object({
         username: handle,
         text: z.string().min(1).max(2000),
-        image_url: z.url().optional(),
+        image_url: httpsUrl.optional(),
         override_limits: override,
       }),
       preview: (ctx, i) =>

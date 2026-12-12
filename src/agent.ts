@@ -12,6 +12,7 @@ import { CallCtx, ToolError } from './providers/kit.ts';
 import { markBlocked } from './providers/limits.ts';
 
 const MAX_WAIT_S = 25;
+const POLL_MS = 2000;
 
 /** Records the owner's decision, then runs an approved change straight away. Mac jobs are queued, not awaited. */
 export async function decide(
@@ -116,8 +117,8 @@ export function agentRoutes(app: Hono<AppEnv>): void {
         }
         return c.json({ job: { ...job, username: a.external_id } });
       }
-      if (Date.now() + 1000 > deadline) return c.json({ job: null });
-      await new Promise((r) => setTimeout(r, 1000));
+      if (Date.now() + POLL_MS > deadline) return c.json({ job: null });
+      await new Promise((r) => setTimeout(r, POLL_MS));
     }
   });
 

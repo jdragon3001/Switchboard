@@ -43,6 +43,7 @@ const driver: Driver = {
   unsendDm: async (_id, u, text) => void calls.push(`unsend:${u}:${text}`),
   acceptRequest: async (_id, u) => (calls.push(`accept:${u}`), undefined),
   deleteRequest: async (_id, u) => void calls.push(`delete-request:${u}`),
+  stop: async () => {},
   close: async () => {},
 };
 
@@ -100,6 +101,7 @@ test('send_dm downloads an outside https image without the token, then deletes i
     retryDelayMs: 5,
     log: () => {},
     fetch: async (u, init) => fetch(String(u).replace('https://img.test', fake.url), init),
+    resolve: async () => ['93.184.216.34'],
   });
   await runner.handleJob({ id: 'jb_4', account_id: 'def', username: 'main', op: 'send_dm', args: { username: 'dana', text: 'yo', image_url: 'https://img.test/img.png' } });
   assert.deepEqual(await fake.waitForResult('jb_4'), { ok: true, result: { sent: true } });
@@ -176,6 +178,7 @@ test('reel and story round trip with a video from an outside url', async () => {
     retryDelayMs: 5,
     log: () => {},
     fetch: async (u, init) => fetch(String(u).replace('https://cdn.test', fake.url), init),
+    resolve: async () => ['93.184.216.34'],
   });
   await runner.handleJob({ id: 'jb_r1', account_id: 'def', username: 'main', op: 'reel', args: { media: [{ url: 'https://cdn.test/clip.mp4', kind: 'video' }], caption: 'c' } });
   await runner.handleJob({ id: 'jb_s1', account_id: 'def', username: 'main', op: 'story', args: { media: [{ url: 'https://cdn.test/img.png', kind: 'image' }] } });
@@ -184,6 +187,49 @@ test('reel and story round trip with a video from an outside url', async () => {
   assert.deepEqual(fake.fetched.map((f) => f.bearer), [false, false]);
   assert.match(files[0], /\.mp4$/);
   assert.deepEqual(calls, ['reel:main:c', 'story:8']);
+});
+
+test('media links into a private network are refused, also after a redirect', async () => {
+  const asked: string[] = [];
+  const runner = createRunner({
+    api: createApi(fake.url, fake.token),
+    driver,
+    baseUrl: fake.url,
+    token: fake.token,
+    retryDelayMs: 5,
+    log: () => {},
+    fetch: async (u) => {
+      asked.push(String(u));
+      return new Response(null, { status: 302, headers: { location: 'https://[::1]/admin' } });
+    },
+    resolve: async (h) => (h === 'home.test' ? ['192.168.1.1'] : ['93.184.216.34']),
+  });
+  for (const [id, url] of [['n1', 'https://192.168.1.1/x.png'], ['n2', 'https://home.test/x.png'], ['n3', 'https://[::ffff:10.0.0.1]/x.png'], ['n4', 'https://ok.test/x.png']]) {
+    await runner.handleJob({ id, account_id: 'def', username: 'main', op: 'story', args: { media: [{ url, kind: 'image' }] } });
+    assert.match(String((await fake.waitForResult(id)).error), /private network/, url);
+  }
+  assert.deepEqual(asked, ['https://ok.test/x.png']);
+  assert.deepEqual(calls, []);
+});
+
+test('a job that hangs is stopped and reported, and the account goes on', async () => {
+  const stopped: string[] = [];
+  const runner = createRunner({
+    api: createApi(fake.url, fake.token),
+    driver: { ...driver, likePost: () => new Promise(() => {}), stop: async (id) => void stopped.push(id) },
+    baseUrl: fake.url,
+    token: fake.token,
+    log: () => {},
+    jobTimeoutMs: 30,
+  });
+  const base = { account_id: 'def', username: 'main' };
+  await Promise.all([
+    runner.handleJob({ ...base, id: 'h1', op: 'like_post', args: { url: 'https://www.instagram.com/p/abc/' } }),
+    runner.handleJob({ ...base, id: 'h2', op: 'read_inbox', args: {} }),
+  ]);
+  assert.match(String((await fake.waitForResult('h1')).error), /may or may not have gone through/);
+  assert.equal((await fake.waitForResult('h2')).ok, true);
+  assert.deepEqual(stopped, ['def']);
 });
 
 test('media over the cap is refused and cleaned up', async () => {

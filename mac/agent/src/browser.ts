@@ -232,6 +232,7 @@ export function createBrowserDriver(opts: DriverOptions = {}): Driver {
     acceptRequest: (id, username) => run(id, (p) => undo.acceptRequest(p, username, threads(id))),
     deleteRequest: (id, username) => run(id, (p) => undo.deleteRequest(p, username, threads(id))),
 
+    stop: closeSession,
     close: async () => {
       await Promise.all([...sessions.keys()].map(closeSession));
     },

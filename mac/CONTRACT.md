@@ -38,6 +38,8 @@ macOS Keychain (service `Switchboard`, accounts `token` and `base_url`).
 `tz` is the Mac's IANA time zone; the Worker uses it for active hours.
 The Mac polls without a break, also while a job runs: a Mac unseen for 40 s counts as off, and the Worker then
 refuses new Instagram actions (`mac_offline`) unless the owner chose to queue them.
+The Mac stops a job after 20 minutes; the Worker calls one lost after 40 and never hands it out again. Outside media
+links must be https, and the Mac refuses any that lead into a private network, also after a redirect.
 `{"job": null}` or
 ```json
 { "job": { "id": "jb_…", "account_id": "def", "username": "binaryheart", "op": "read_inbox" | "read_thread" | "send_dm" | "like_post" | "comment" | "post" | "reel" | "story" | "repost" | "unlike_post" | "undo_repost" | "delete_comment" | "delete_post" | "edit_caption" | "delete_story" | "unsend_dm" | "accept_request" | "delete_request", "args": { } } }
@@ -48,6 +50,7 @@ actions out itself (see Limits), so the Mac runs every job it gets straight away
   `{ "threads": [{ "name": "display name", "username"?: "…", "preview": "…", "unread": true }] }` (never opens a thread,
   which would mark it read; no username for a group chat, or when two people share a display name and preview)
 - `read_thread` `{ "username": "…", "limit"?: number }` → `{ "messages": [{ "from": "me"|"them", "text": "…" }] }`
+  (opens the chat, so the person sees "Seen" unless it is a request not accepted yet)
 - `send_dm` `{ "username": "…", "text": "…", "image_url"?: "https://…" }` → `{ "sent": true, "note"?: "…" }`
 - `like_post` `{ "url": "https://www.instagram.com/p/…" }` → `{ "liked": true }`
 - `comment` `{ "url": "https://www.instagram.com/p/… or /reel/…", "text": "…" }` → `{ "commented": true }`
