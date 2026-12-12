@@ -93,6 +93,7 @@ final class Pages: NSObject, WKNavigationDelegate, WKUIDelegate {
     @ObservationIgnored private let client: APIClient
     @ObservationIgnored private var lastSignIn = Date.distantPast
     @ObservationIgnored private var leftForBrowser = false
+    @ObservationIgnored private var connecting = false
 
     init(client: APIClient) {
         self.client = client
@@ -148,7 +149,13 @@ final class Pages: NSObject, WKNavigationDelegate, WKUIDelegate {
     func cameBack() {
         guard leftForBrowser else { return }
         leftForBrowser = false
-        reloadIfIdle()
+        // The name typed for a new account is still in its box, which would otherwise count as typing.
+        if connecting {
+            connecting = false
+            web.load(URLRequest(url: client.baseURL.appendingPathComponent("/admin")))
+        } else {
+            reloadIfIdle()
+        }
     }
 
     private func isOurs(_ url: URL) -> Bool {
@@ -170,6 +177,7 @@ final class Pages: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.cancel)
             return openOutside(url)
         }
+        if url.path.hasPrefix("/admin/connect/") { connecting = true }
         // The session ran out: get a new one, but never in a loop.
         if url.path == "/admin/login", Date().timeIntervalSince(lastSignIn) > 10 {
             decisionHandler(.cancel)

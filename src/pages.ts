@@ -82,7 +82,7 @@ aside form button { width:100%; justify-content:flex-start; }
 .status::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--ok); }
 .status.bad { color:var(--bad); } .status.bad::before { background:var(--bad); }
 .actions { display:flex; gap:2px; align-items:center; }
-@media (hover:hover) { .list > .row .actions { opacity:0; transition:opacity .12s; } .list > .row:hover .actions, .list > .row:focus-within .actions, .list > .row .actions:has(details[open]), .list > .row .actions:has(a.btn) { opacity:1; } }
+@media (hover:hover) { .list > .row .actions { opacity:0; transition:opacity .12s; } .list > .row:hover .actions, .list > .row:focus-within .actions, .list > .row .actions:has(details[open]), .list > .row .actions:has(a.btn), .list > .row .actions:has(button.primary) { opacity:1; } }
 .empty { padding:14px; color:var(--faint); font-size:13px; border-bottom:1px solid var(--line); }
 .add { padding:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
 .add form { display:flex; gap:6px; flex:1; flex-wrap:wrap; margin:0; }
