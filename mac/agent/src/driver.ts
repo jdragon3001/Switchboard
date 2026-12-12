@@ -1,7 +1,10 @@
 // What the job runner needs from a browser. The real one is browser.ts; tests use a fake.
+export type Folder = 'inbox' | 'requests' | 'hidden_requests';
 export interface Thread {
   /** The display name the inbox shows. */
   name: string;
+  /** Left out for group chats, and when two people with the same display name cannot be told apart. */
+  username?: string;
   preview: string;
   unread: boolean;
 }
@@ -14,7 +17,7 @@ export interface Driver {
   // Tells the driver who the account's owner is, so it can check the browser is signed in as them.
   // Called by the runner before every op.
   expectOwner(accountId: string, username: string): void;
-  readInbox(accountId: string, limit: number): Promise<Thread[]>;
+  readInbox(accountId: string, limit: number, folder: Folder): Promise<Thread[]>;
   readThread(accountId: string, username: string, limit: number): Promise<Message[]>;
   // Returns a short note when something was only partly done (for example, text sent but not the image).
   sendDm(accountId: string, username: string, text: string, imagePath?: string): Promise<string | undefined>;

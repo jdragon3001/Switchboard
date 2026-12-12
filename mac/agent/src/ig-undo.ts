@@ -3,8 +3,8 @@
 // Every destructive step: only acts on the owner's own content, matches text exactly, handles an expected
 // confirm dialog, then VERIFIES the target is gone; if unsure it fails and never retries.
 // Menus were checked live without choosing anything; confirm dialogs and the verification pages were not.
-import type { Locator, Page } from 'playwright-core';
-import { Blocked, NotSupported } from './driver.ts';
+import type { Locator, Page, Response } from 'playwright-core';
+import { Blocked, NotSupported, type Folder, type Thread } from './driver.ts';
 import { buttonNamed, need, pause, tap, typeLikeAPerson, visible } from './human.ts';
 import { IG, assertNotBlocked, openPost, postPage } from './ig-steps.ts';
 
@@ -312,29 +312,96 @@ export async function threadUsername(p: Page): Promise<string | undefined> {
   return (m?.[1] ?? fromHref)?.toLowerCase();
 }
 
+interface LoadedThread {
+  title: string;
+  snippet: string;
+  username: string;
+  path: string;
+}
+
+// The one-to-one conversations in an answer the page loads for its own list. Group chats have no single username.
+function loadedThreads(node: unknown, out: LoadedThread[] = []): LoadedThread[] {
+  if (!node || typeof node !== 'object') return out;
+  const t = (node as { as_ig_direct_thread?: Record<string, any> }).as_ig_direct_thread;
+  if (t?.thread_title && t.thread_key && !t.is_group && t.users?.length === 1 && t.users[0].username) {
+    out.push({
+      title: String(t.thread_title),
+      snippet: String(t.slide_messages?.edges?.[0]?.node?.igd_snippet ?? ''),
+      username: String(t.users[0].username).toLowerCase(),
+      path: `/direct/t/${t.thread_key}/`,
+    });
+  }
+  for (const v of Object.values(node)) loadedThreads(v, out);
+  return out;
+}
+
+const squash = (t: string) => t.replace(/\s+/g, ' ').trim();
+
+// Two people can share a display name; then the preview decides, and if that does not either, no username is given.
+function whoIs(name: string, preview: string, known: LoadedThread[]): string | undefined {
+  const only = (l: LoadedThread[]) => (new Set(l.map((k) => k.username)).size === 1 ? l[0].username : undefined);
+  const named = known.filter((k) => squash(k.title) === squash(name));
+  return only(named) ?? only(named.filter((k) => squash(k.snippet) === squash(preview)));
+}
+
+const FOLDERS = { inbox: '/direct/inbox/', requests: '/direct/requests/', hidden_requests: '/direct/requests/hidden/' };
+
 // A conversation row is a wide button with a picture; the notes above the list are tall, the header has no picture.
-// Rows carry no link, only the display name.
-export async function inboxRows(p: Page): Promise<{ lines: string[]; unread: boolean }[]> {
-  await p.goto(`${IG}/direct/inbox/`, { waitUntil: 'domcontentloaded' });
-  await pause(2500, 4000);
-  await assertNotBlocked(p);
-  const list = await need('read_inbox', 'the conversation list', p.locator('[aria-label="Thread list"]'));
-  await visible(list.locator('[role="button"]').filter({ has: p.locator('img') }), 5000);
-  await pause(1000, 2000);
-  return list.evaluate((el) => {
-    const out: { lines: string[]; unread: boolean }[] = [];
-    for (const b of Array.from(el.querySelectorAll<HTMLElement>('[role="button"]'))) {
-      const r = b.getBoundingClientRect();
-      if (!b.querySelector('img') || r.width < r.height * 2) continue;
-      const lines = b.innerText.split('\n').map((l) => l.trim()).filter(Boolean);
-      if (lines.length < 2) continue;
-      const unread =
-        lines.some((l) => /^unread$/i.test(l)) ||
-        Array.from(b.querySelectorAll<HTMLElement>('span')).some((s) => s.innerText.trim() && Number(getComputedStyle(s).fontWeight) >= 600);
-      out.push({ lines: lines.filter((l) => !/^unread$/i.test(l)), unread });
-    }
-    return out;
-  });
+// Rows show only the display name, so usernames come from the data the page loads to draw them. No row is opened.
+export async function inboxRows(p: Page, folder: Folder, cache: Map<string, string>): Promise<Thread[]> {
+  const known: LoadedThread[] = [];
+  const reading: Promise<void>[] = [];
+  const onResponse = (r: Response) => {
+    if (!new URL(r.url()).pathname.includes('/graphql')) return;
+    reading.push(
+      r.text().then(
+        (body) => {
+          for (const line of body.includes('as_ig_direct_thread') ? body.split('\n') : []) {
+            try {
+              loadedThreads(JSON.parse(line), known);
+            } catch {
+              // not a JSON line
+            }
+          }
+        },
+        () => {},
+      ),
+    );
+  };
+  p.on('response', onResponse);
+  try {
+    await p.goto(`${IG}${FOLDERS[folder]}`, { waitUntil: 'domcontentloaded' });
+    await pause(2500, 4000);
+    await assertNotBlocked(p);
+    const list = await need('read_inbox', 'the conversation list', p.locator('[aria-label="Thread list"]'));
+    await visible(list.locator('[role="button"]').filter({ has: p.locator('img') }), 5000);
+    await pause(1000, 2000);
+    // Instagram sends you back to the inbox when a folder is not there; never report that as the folder.
+    if (new URL(p.url()).pathname !== FOLDERS[folder]) throw new Error('read_inbox: Instagram did not open that folder');
+    const rows = await list.evaluate((el) => {
+      const out: { name: string; preview: string; unread: boolean }[] = [];
+      for (const b of Array.from(el.querySelectorAll<HTMLElement>('[role="button"]'))) {
+        const r = b.getBoundingClientRect();
+        if (!b.querySelector('img') || r.width < r.height * 2) continue;
+        const lines = b.innerText.split('\n').map((l) => l.trim()).filter(Boolean);
+        if (lines.length < 2) continue;
+        const unread =
+          lines.some((l) => /^unread$/i.test(l)) ||
+          Array.from(b.querySelectorAll<HTMLElement>('span')).some((s) => s.innerText.trim() && Number(getComputedStyle(s).fontWeight) >= 600);
+        const [name, preview] = lines.filter((l) => !/^unread$/i.test(l));
+        out.push({ name, preview, unread });
+      }
+      return out;
+    });
+    await Promise.all(reading);
+    for (const k of known) cache.set(k.username, k.path);
+    return rows.map((r) => {
+      const username = whoIs(r.name, r.preview, known);
+      return { name: r.name, ...(username ? { username } : {}), preview: r.preview, unread: r.unread };
+    });
+  } finally {
+    p.off('response', onResponse);
+  }
 }
 
 // Opens the thread with `username`: the cached thread first, then New message search by exact username. Either way

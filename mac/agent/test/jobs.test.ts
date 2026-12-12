@@ -13,7 +13,7 @@ let behaviour: Partial<Driver>;
 
 const driver: Driver = {
   expectOwner: () => {},
-  readInbox: async (_id, limit) => (calls.push(`inbox:${limit}`), [{ username: 'dana', preview: 'hi', unread: true }]),
+  readInbox: async (_id, limit, folder) => (calls.push(`${folder}:${limit}`), [{ name: 'Dana', username: 'dana', preview: 'hi', unread: true }]),
   readThread: async (_id, u) => (calls.push(`thread:${u}`), [{ from: 'them', text: 'hello' }, { from: 'me', text: 'hey' }]),
   sendDm: async (_id, u, _t, img) => {
     calls.push(`dm:${u}`);
@@ -81,11 +81,11 @@ test('polls send the time zone', async () => {
 
 test('read_inbox and read_thread round trip', async () => {
   const { stop } = setup();
-  job('jb_1', 'read_inbox', { limit: 5 });
+  job('jb_1', 'read_inbox', { folder: 'requests', limit: 5 });
   job('jb_2', 'read_thread', { username: '@Dana' });
-  assert.deepEqual(await fake.waitForResult('jb_1'), { ok: true, result: { threads: [{ username: 'dana', preview: 'hi', unread: true }] } });
+  assert.deepEqual(await fake.waitForResult('jb_1'), { ok: true, result: { threads: [{ name: 'Dana', username: 'dana', preview: 'hi', unread: true }] } });
   assert.equal((await fake.waitForResult('jb_2')).ok, true);
-  assert.deepEqual(calls.sort(), ['inbox:5', 'thread:dana']);
+  assert.deepEqual(calls.sort(), ['requests:5', 'thread:dana']);
   await stop();
 });
 

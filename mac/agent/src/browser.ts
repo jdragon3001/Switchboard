@@ -3,8 +3,8 @@
 // Never logs page text, captions, comments or anything the owner wrote.
 import { chromium, devices, type BrowserContext, type Page } from 'playwright-core';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs';
-import { Blocked, NeedsLogin, type Driver, type Message, type Thread } from './driver.ts';
-import { pause, tap, timing, typeLikeAPerson, visible } from './human.ts';
+import { Blocked, NeedsLogin, NotSupported, type Driver, type Message } from './driver.ts';
+import { buttonNamed, pause, tap, timing, typeLikeAPerson, visible } from './human.ts';
 import * as ig from './ig-steps.ts';
 import * as undo from './ig-undo.ts';
 import { loginLockFile, pidAlive, profileDir } from './paths.ts';
@@ -150,11 +150,8 @@ export function createBrowserDriver(opts: DriverOptions = {}): Driver {
   return {
     expectOwner: (id, username) => void owners.set(id, username),
 
-    // Rows show display names only. Opening one to learn its username would show the sender "Seen", so none is opened.
-    readInbox: (id, limit) =>
-      run(id, async (p) =>
-        (await undo.inboxRows(p)).slice(0, limit).map((r) => ({ name: r.lines[0], preview: r.lines[1], unread: r.unread })),
-      ),
+    // Opening a row in the inbox would show the sender "Seen", so none is opened.
+    readInbox: (id, limit, folder) => run(id, async (p) => (await undo.inboxRows(p, folder, threads(id))).slice(0, limit)),
 
     readThread: (id, username, limit) =>
       run(id, async (p) => {
@@ -166,6 +163,9 @@ export function createBrowserDriver(opts: DriverOptions = {}): Driver {
       run(id, async (p) => {
         if (imagePath && !existsSync(imagePath)) throw new Error('image file missing');
         await undo.openThread(p, 'send_dm', username, threads(id));
+        if (await visible(buttonNamed(p.locator('main'), 'Accept'), 1000)) {
+          throw new NotSupported('send_dm: this person is a message request you have not accepted; accept it on Instagram first. Nothing was sent');
+        }
 
         const composer = p.locator('div[role="textbox"][contenteditable="true"]').last();
         await composer.waitFor({ timeout: 15_000 });

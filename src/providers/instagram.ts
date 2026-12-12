@@ -227,9 +227,12 @@ export const instagramProvider: Provider = {
     tool({
       name: 'instagram_read_inbox',
       description:
-        'Lists the latest Direct message threads of one Instagram account: display name, a preview, and whether unread. Instagram shows no usernames here; instagram_read_thread needs one.',
+        'Lists the latest Direct message threads of one Instagram account: display name, username, a preview, and whether unread. Messages from strangers wait in the folder "requests", and ones Instagram suspects are spam in "hidden_requests". Opens no conversation, so nobody is shown "Seen". A group chat has no username.',
       kind: 'read',
-      input: z.object({ limit: z.number().int().min(1).max(50).default(20) }),
+      input: z.object({
+        folder: z.enum(['inbox', 'requests', 'hidden_requests']).default('inbox'),
+        limit: z.number().int().min(1).max(50).default(20),
+      }),
       run: (ctx, i) => runJob(ctx, 'read_inbox', i),
     }),
     tool({

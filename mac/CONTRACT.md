@@ -42,8 +42,9 @@ macOS Keychain (service `Switchboard`, accounts `token` and `base_url`).
 ```
 Taking a job marks it running; the Worker hands each job out once, and only once it is due: the Worker spaces
 actions out itself (see Limits), so the Mac runs every job it gets straight away. Ops and args:
-- `read_inbox` `{ "limit"?: number }` → result `{ "threads": [{ "name": "display name", "preview": "…", "unread": true }] }`
-  (never opens a thread, which would mark it read; Instagram shows no username here)
+- `read_inbox` `{ "folder"?: "inbox" | "requests" | "hidden_requests", "limit"?: number }` → result
+  `{ "threads": [{ "name": "display name", "username"?: "…", "preview": "…", "unread": true }] }` (never opens a thread,
+  which would mark it read; no username for a group chat, or when two people share a display name and preview)
 - `read_thread` `{ "username": "…", "limit"?: number }` → `{ "messages": [{ "from": "me"|"them", "text": "…" }] }`
 - `send_dm` `{ "username": "…", "text": "…", "image_url"?: "https://…" }` → `{ "sent": true, "note"?: "…" }`
 - `like_post` `{ "url": "https://www.instagram.com/p/…" }` → `{ "liked": true }`

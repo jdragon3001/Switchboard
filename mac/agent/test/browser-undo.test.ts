@@ -81,23 +81,37 @@ const row = (name: string, preview: string, weight: number) =>
   `<div role="button" style="width:399px;height:72px"><img width="40" height="40"><span style="display:block">${name}</span><span style="display:block;font-weight:${weight}">${preview}</span></div>`;
 const inbox = page(`<main><div role="navigation" aria-label="Thread list"><div role="button" style="width:145px;height:30px">igtestuser</div>
 <div role="button" style="width:96px;height:140px"><img width="40" height="40">What's new...<br>Your note</div>
-${row('Jack Wilber', 'hey', 700)}${row('Dana Smith', 'hello there', 400)}</div>
+${row('Jack Wilber', 'hey', 700)}${row('Dana Smith', 'hello there', 400)}${row('Sam', 'one', 400)}${row('Sam', 'two', 400)}${row('The Group', 'hi all', 400)}</div>
 <svg aria-label="New message" id="new" width="20" height="20"><rect width="20" height="20"/></svg></main>
 <div role="dialog" id="dlg" style="display:none"><input name="queryBox">
 ${['jackw.fan', 'jackw', 'dana'].map((u) => `<div><div>Someone<br>${u}</div><div><input type="checkbox" name="IGDRecipientContactSearchResultCheckbox" data-u="${u}"></div></div>`).join('')}
 <div role="button" id="chat">Chat</div></div>`, `
+fetch('/api/graphql');
 $('new').onclick=()=>{$('dlg').style.display='block'};
 $('chat').onclick=()=>{location.href='/direct/t/'+({'jackw.fan':3,jackw:1,dana:2})[document.querySelector('input:checked').dataset.u]+'/'};`);
 
+// What the live page loads to draw its list (2026-12-11), one JSON answer per line.
+const threadData = (list: [title: string, snippet: string, key: number, ...users: string[]][]) =>
+  list.map(([thread_title, igd_snippet, thread_key, ...users]) =>
+    JSON.stringify({ data: { box: { threads_by_folder: { edges: [{ node: { as_ig_direct_thread: {
+      thread_title, thread_key: String(thread_key), is_group: users.length > 1, users: users.map((username) => ({ username })),
+      slide_messages: { edges: [{ node: { igd_snippet } }] } } } }] } } } })).join('\n');
+const inboxData = threadData([
+  ['Jack Wilber', 'hey', 1, 'jackw'], ['Dana Smith', 'hello there', 2, 'dana'], ['Sam', 'one', 7, 'sam.a'], ['Sam', 'two', 8, 'sam.b'],
+  ['The Group', 'hi all', 9, 'dana', 'jackw'],
+]);
+const requests = page(`<main><div role="navigation" aria-label="Thread list"><div role="button" style="width:399px;height:72px">Hidden Requests</div>
+${row('A Stranger', 'buy this', 700)}</div></main>`, "fetch('/api/graphql?requests')");
+
 const LONG = 'a long message from them that reaches well past the middle of the whole page';
 const thread = (n: string) => {
-  const user = { 1: 'jackw', 2: 'dana', 3: 'jackw.fan' }[n] ?? '';
+  const user = { 1: 'jackw', 2: 'dana', 3: 'jackw.fan', 4: 'stranger' }[n] ?? '';
   const msgs = n === '1' ? st.dm1 : [{ from: 'them', text: LONG }, { from: 'me', text: 'ok' }];
   return page(`<main style="display:flex;width:1200px"><div style="width:400px">list</div><div role="group" style="width:800px">
 <a href="/${user}/" aria-label="Open the profile page of ${user}">${user}</a>
 ${msgs.map((m, i) => `<div class="line" data-i="${i}" style="display:flex;justify-content:${m.from === 'me' ? 'flex-end' : 'flex-start'}"><div role="article" aria-roledescription="message" style="width:${m.text === LONG ? 600 : 200}px"><div dir="auto">${m.text}</div></div>
 <div role="button" aria-label="See more options for message from ${m.from === 'me' ? 'igtestuser' : user}" class="mo" style="opacity:0;width:10px;height:10px;order:-1"></div></div>`).join('')}
-<div id="new"></div><div role="textbox" contenteditable="true" id="box" style="width:300px;height:20px"></div><input type="file" id="file"><div id="chip"></div>
+${n === '4' ? '<div role="button">Accept</div>' : ''}<div id="new"></div><div role="textbox" contenteditable="true" id="box" style="width:300px;height:20px"></div><input type="file" id="file"><div id="chip"></div>
 <div role="button" id="send"><svg aria-label="Send" width="10" height="10"><rect width="10" height="10"/></svg></div></div></main>
 ${dialogs('<div role="button" id="fwd">Forward</div><div role="button" id="uns"><svg width="10" height="10"><title>Unsend</title></svg>Unsend</div>', 'Unsend', '')}`, `
 let idx=-1;
@@ -151,6 +165,12 @@ before(async () => {
         if (path === '/p/own/') return html(ownPost());
         if (path === '/p/theirs/') return html(theirPost);
         if (path === '/direct/inbox/') return html(inbox);
+        if (path === '/direct/requests/') return html(requests);
+        if (path === '/direct/requests/hidden/') return html(page('<main><div role="navigation" aria-label="Thread list">Messages</div></main>', "history.replaceState(null,'','/direct/inbox/')"));
+        if (path === '/api/graphql') {
+          const body = url.search ? threadData([['A Stranger', 'buy this', 4, 'stranger']]) : inboxData;
+          return route.fulfill({ status: 200, contentType: 'text/javascript', body });
+        }
         const t = path.match(/^\/direct\/t\/(\d)\/$/);
         if (t) return html(thread(t[1]));
         if (path === '/stories/igtestuser/') {
@@ -216,14 +236,28 @@ test('delete and edit refuse a post whose menu has no Delete or Edit', { skip },
 });
 
 test('read_inbox lists conversations only and opens none; read_thread finds the exact username', { skip }, async () => {
-  assert.deepEqual(await driver.readInbox('acct', 10), [
-    { name: 'Jack Wilber', preview: 'hey', unread: true },
-    { name: 'Dana Smith', preview: 'hello there', unread: false },
+  assert.deepEqual(await driver.readInbox('acct', 10, 'inbox'), [
+    { name: 'Jack Wilber', username: 'jackw', preview: 'hey', unread: true },
+    { name: 'Dana Smith', username: 'dana', preview: 'hello there', unread: false },
+    // Same display name: told apart by the preview. A group has no username.
+    { name: 'Sam', username: 'sam.a', preview: 'one', unread: false },
+    { name: 'Sam', username: 'sam.b', preview: 'two', unread: false },
+    { name: 'The Group', preview: 'hi all', unread: false },
   ]);
   // A long incoming message passes the middle of the page but is still theirs.
   assert.deepEqual(await driver.readThread('acct', 'dana', 10), [{ from: 'them', text: LONG }, { from: 'me', text: 'ok' }]);
   assert.equal((await driver.readThread('acct', 'jackw', 10)).length, 4);
   await assert.rejects(driver.readThread('acct', 'nobody', 10), /no exact search result for that username/);
+});
+
+test('message requests are listed and read; a reply is refused until the request is accepted', { skip }, async () => {
+  assert.deepEqual(await driver.readInbox('acct', 10, 'requests'), [
+    { name: 'A Stranger', username: 'stranger', preview: 'buy this', unread: true },
+  ]);
+  assert.equal((await driver.readThread('acct', 'stranger', 10)).length, 2);
+  await assert.rejects(driver.sendDm('acct', 'stranger', 'hi'), /have not accepted.*Nothing was sent/);
+  // A folder that did not open is an error, never an empty or wrong list.
+  await assert.rejects(driver.readInbox('acct', 10, 'hidden_requests'), /did not open that folder/);
 });
 
 test('send_dm confirms the message shows, and never claims a refused message or picture was sent', { skip }, async () => {

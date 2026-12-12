@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Unauthorized, type Api, type Job, type JobOutcome } from './api.ts';
-import { Blocked, NeedsLogin, NotSupported, type Driver } from './driver.ts';
+import { Blocked, NeedsLogin, NotSupported, type Driver, type Folder } from './driver.ts';
 
 export interface RunnerOptions {
   api: Api;
@@ -41,6 +41,11 @@ class BadArgs extends Error {}
 const asString = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
 const asLimit = (v: unknown, fallback: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.max(1, Math.min(50, Math.floor(v))) : fallback;
+const asFolder = (v: unknown): Folder => {
+  if (v === undefined || v === 'inbox') return 'inbox';
+  if (v === 'requests' || v === 'hidden_requests') return v;
+  throw new BadArgs('read_inbox: unknown folder');
+};
 const handle = (u: string) => u.trim().replace(/^@/, '').toLowerCase();
 
 function mediaList(v: unknown, max: number, op: string): Media[] {
@@ -126,7 +131,7 @@ export function createRunner(o: RunnerOptions) {
     try {
       switch (job.op) {
         case 'read_inbox':
-          return { ok: true, result: { threads: await o.driver.readInbox(id, asLimit(args.limit, 20)) } };
+          return { ok: true, result: { threads: await o.driver.readInbox(id, asLimit(args.limit, 20), asFolder(args.folder)) } };
         case 'read_thread': {
           const username = asString(args.username);
           if (!username) throw new BadArgs('username is required');
