@@ -15,10 +15,11 @@ It runs free on Cloudflare Workers, or on your own computer. It has one user: yo
 | App | Tools |
 |---|---|
 | All | `list_accounts`, `switchboard_check`, `view_file` (opens a picture, PDF or document from any app), `upload_link` (hands over a file from your computer) |
-| Google, any method | `google_discover`, `google_read`, `google_write` (Gmail, Drive, Calendar, Docs, Sheets, Slides) |
-| Gmail | `gmail_search`, `gmail_read_message`, `gmail_read_thread`, `gmail_list_labels`, `gmail_create_draft`, `gmail_send` |
+| Google, any method | `google_discover`, `google_read`, `google_write` (Gmail, Drive, Calendar, Docs, Sheets, Slides, Forms, Meet, Contacts) |
+| Gmail | `gmail_search`, `gmail_read_message`, `gmail_read_thread`, `gmail_list_labels`, `gmail_create_draft`, `gmail_send`, `gmail_create_folder` (one project's mail and its answers, kept out of the inbox), `gmail_create_rule`, `gmail_list_rules`, `gmail_delete_rule` |
 | Drive | `drive_search` (including pictures), `drive_list_folder`, `drive_read_file`, `drive_view_image`, `drive_upload_file` |
 | Calendar | `calendar_list_calendars`, `calendar_list_events`, `calendar_free_busy` |
+| Contacts | `contacts_find` |
 | Slack | `slack_search`, `slack_list_channels`, `slack_read_channel`, `slack_read_thread`, `slack_find_people`, `slack_send_message`, `slack_edit_message`, `slack_delete_message`, `slack_upload_file`, and any other method with `slack_read` and `slack_write` |
 | Notion | `notion_search`, `notion_read_page`, `notion_query_database`, `notion_create_page`, `notion_update_page`, `notion_edit_content`, `notion_comment`, `notion_add_files`, and the rest of the API with `notion_read` and `notion_write` |
 | Linear | `linear_search_issues`, `linear_get_issue`, `linear_create_issue`, `linear_update_issue`, `linear_comment`, and the rest of the API with `linear_read` and `linear_write` |

@@ -7,7 +7,16 @@ import * as repo from './db.ts';
 import { uploadLink, viewFile } from './files.ts';
 import { PROVIDERS } from './providers/index.ts';
 import { awaitJob } from './providers/instagram.ts';
-import { type Block, CallCtx, type Provider, Shown, type ToolDef, ToolError } from './providers/kit.ts';
+import {
+  type Block,
+  CallCtx,
+  lessAccess,
+  missingScopes,
+  type Provider,
+  Shown,
+  type ToolDef,
+  ToolError,
+} from './providers/kit.ts';
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const SERVER_INFO = { name: 'switchboard', title: 'Switchboard', version: '0.1.0' };
@@ -381,19 +390,6 @@ const readOnly = () =>
     'Switchboard is in read-only mode, so it changes nothing. The owner can change the mode in the Switchboard menu-bar app or on the admin page.',
   );
 
-/** An account connected before Switchboard asked for more access cannot change anything until it is reconnected. */
-function missingScopes(p: Provider, a: repo.Account): ToolError | undefined {
-  if (p.auth.kind !== 'oauth2') return undefined;
-  const has = new Set((a.scopes ?? '').split(/[\s,]+/));
-  // Google reports these three under other names.
-  const plain = new Set(['openid', 'email', 'profile']);
-  if (p.auth.scopes.every((s) => plain.has(s) || has.has(s))) return undefined;
-  return new ToolError(
-    'needs_reauth',
-    `The ${p.displayName} account "${a.label}" was connected with less access than this needs. Nothing was changed. Ask the owner to open Switchboard's admin page and click Reconnect, leaving every box ticked.`,
-  );
-}
-
 /** Runs a write according to the mode: refuse it, run it (after Claude asked, in chat mode), or wait for the
  * owner's approval. */
 async function startWrite(
@@ -407,8 +403,8 @@ async function startWrite(
 ): Promise<object> {
   const mode = await repo.getMode(env.db);
   if (mode === 'read_only') throw readOnly();
-  const missing = missingScopes(provider, a);
-  if (missing) throw missing;
+  const optional = provider.auth.kind === 'oauth2' ? (provider.auth.optional ?? []) : [];
+  if (missingScopes(provider, a).some((s) => !optional.includes(s))) throw lessAccess(provider, a.label);
   const preview = await (tool.preview as NonNullable<ToolDef['preview']>)(ctx, input);
   if (mode === 'auto' || (mode === 'chat' && askedInChat)) {
     const out = await tool.run(ctx, input);

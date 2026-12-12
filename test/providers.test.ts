@@ -1496,3 +1496,140 @@ test('undo and edit tools queue their job at once, with no daily cap or spacing'
     assert.equal(out(await call).isError, false, name);
   }
 });
+
+const MAILBOX = () => {
+  const box = {
+    labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }] as { id: string; name: string; type?: string }[],
+    filter: [] as { id: string; criteria: object; action: object }[],
+    sent: '',
+    modified: [] as unknown[],
+  };
+  const route: Route = async (req) => {
+    const path = new URL(req.url).pathname.replace('/gmail/v1/users/me', '');
+    const body = req.method === 'POST' ? ((await req.json()) as Record<string, unknown>) : {};
+    if (path === '/labels' && req.method === 'GET') return json({ labels: box.labels });
+    if (path === '/labels') {
+      box.labels.push({ id: 'L1', name: String(body.name), type: 'user' });
+      return json(box.labels.at(-1));
+    }
+    if (path === '/settings/filters' && req.method === 'GET') return json({ filter: box.filter });
+    if (path === '/settings/filters') {
+      box.filter.push({ id: `f${box.filter.length + 1}`, ...(body as { criteria: object; action: object }) });
+      return json(box.filter.at(-1));
+    }
+    if (path.startsWith('/settings/filters/')) {
+      if (req.method === 'GET') return json(box.filter[0]);
+      box.filter = [];
+      return new Response(null, { status: 204 });
+    }
+    if (path === '/messages/send') {
+      box.sent = Buffer.from(String(body.raw), 'base64url').toString();
+      return json({ id: 's1', threadId: 't1' });
+    }
+    if (path === '/messages' && req.method === 'GET') return json({ messages: [{ id: 'a' }, { id: 'b' }] });
+    if (path === '/messages/batchModify' || path === '/messages/s1/modify') {
+      box.modified.push(body);
+      return path.endsWith('batchModify') ? new Response(null, { status: 204 }) : json({});
+    }
+  };
+  return { box, route };
+};
+
+test('a Gmail folder collects the answers to what is sent from it', async () => {
+  const { box, route } = MAILBOX();
+  const ctx = await setup([route]);
+  await addAccount(ctx, 'google', 'Work', fresh('w'));
+  await repo.setMode(ctx.env.db, 'auto');
+  const call = async (name: string, args: object) =>
+    out(await callTool(ctx.env, name, { account: 'Work', ...args }));
+  const email = { to: 'dana@x.test', subject: 'Hi', body: 'Hello', folder: 'data brokering' };
+
+  // Without the rule the answers would land in the inbox, so nothing goes out.
+  assert.match((await call('gmail_send', email)).text, /gmail_create_folder first. Nothing was sent/);
+  assert.equal(box.sent, '');
+
+  const made = await call('gmail_create_folder', { name: 'Data brokering' });
+  assert.equal(made.data.replies_to, 'Work+data-brokering@example.com');
+  assert.deepEqual(box.filter, [
+    {
+      id: 'f1',
+      criteria: { to: 'Work+data-brokering@example.com' },
+      action: { addLabelIds: ['L1'], removeLabelIds: ['INBOX', 'SPAM'] },
+    },
+  ]);
+  await call('gmail_create_folder', { name: 'Data brokering' });
+  assert.equal(box.filter.length, 1);
+  assert.match((await call('gmail_create_folder', { name: 'Data-brokering' })).text, /Pick another name/);
+
+  assert.equal((await call('gmail_send', email)).data.note, 'Sent.');
+  assert.match(box.sent, /^Reply-To: Work\+data-brokering@example.com\r$/m);
+  assert.deepEqual(box.modified, [{ addLabelIds: ['L1'] }]);
+});
+
+test('Gmail rules are made, listed in plain words, and deleted', async () => {
+  const { box, route } = MAILBOX();
+  const ctx = await setup([route]);
+  await addAccount(ctx, 'google', 'Work', fresh('w'));
+  await repo.setMode(ctx.env.db, 'auto');
+  const call = async (name: string, args: object) =>
+    out(await callTool(ctx.env, name, { account: 'Work', ...args }));
+  assert.match((await call('gmail_create_rule', { folder: 'Bills' })).text, /Say which mail/);
+  const r = await call('gmail_create_rule', { folder: 'Bills', from: 'acme.com', include_existing: true });
+  assert.equal(r.data.existing_emails_filed, 2);
+  assert.deepEqual(box.modified, [{ ids: ['a', 'b'], addLabelIds: ['L1'], removeLabelIds: ['INBOX'] }]);
+  assert.deepEqual((await call('gmail_list_rules', {})).data.rules, [
+    { rule_id: 'f1', when: 'from: acme.com', adds: ['Bills'], removes: ['INBOX'] },
+  ]);
+  assert.match((await call('gmail_delete_rule', { rule_id: 'f1' })).data.summary, /from: acme.com/);
+  assert.equal(box.filter.length, 0);
+});
+
+test('an account connected before the new permissions keeps working, except where they are needed', async () => {
+  const { box, route } = MAILBOX();
+  const ctx = await setup([route]);
+  const id = await addAccount(ctx, 'google', 'Work', fresh('w'));
+  await repo.setMode(ctx.env.db, 'auto');
+  await ctx.env.db.run(
+    'UPDATE accounts SET scopes = ? WHERE id = ?',
+    ['https://mail.google.com/', 'drive', 'calendar', 'documents', 'spreadsheets', 'presentations']
+      .map((s) => (s.includes(':') ? s : `https://www.googleapis.com/auth/${s}`))
+      .join(' '),
+    id,
+  );
+  const call = async (name: string, args: object) =>
+    out(await callTool(ctx.env, name, { account: 'Work', ...args }));
+  assert.equal((await call('gmail_send', { to: 'a@x.test', subject: 's', body: 'b' })).data.note, 'Sent.');
+  for (const [name, args] of [
+    ['gmail_create_folder', { name: 'X' }],
+    ['contacts_find', { query: 'dana' }],
+  ] as const)
+    assert.match((await call(name, args)).text, /^needs_reauth: .*Reconnect/);
+  assert.equal(box.filter.length, 0);
+});
+
+test('contacts_find looks in contacts, past recipients and the company directory', async () => {
+  const person = (n: string) => ({
+    resourceName: `people/${n}`,
+    names: [{ displayName: n }],
+    emailAddresses: [{ value: `${n}@x.test` }],
+  });
+  const ctx = await setup([
+    (req) => {
+      const u = new URL(req.url);
+      if (u.host !== 'people.googleapis.com') return;
+      if (u.pathname === '/v1/people:searchDirectoryPeople')
+        return json({ error: { message: 'no directory' } }, 403);
+      if (!u.searchParams.get('query')) return json({});
+      return json({ results: [{ person: person(u.pathname.includes('other') ? 'old' : 'dana') }] });
+    },
+  ]);
+  await addAccount(ctx, 'google', 'Work', fresh('w'));
+  const r = out(await callTool(ctx.env, 'contacts_find', { account: 'Work', query: 'd' }));
+  assert.deepEqual(
+    r.data.people.map((p: { emails: string[]; from: string }) => [p.emails[0], p.from]),
+    [
+      ['dana@x.test', 'contacts'],
+      ['old@x.test', 'emailed before'],
+    ],
+  );
+});

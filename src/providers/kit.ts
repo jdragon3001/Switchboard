@@ -139,6 +139,9 @@ export interface OAuthSpec {
   authorizeUrl: string;
   tokenUrl: string;
   scopes: string[];
+  /** Those of `scopes` that only some calls need. An account connected before they were added keeps working without
+   * them, and only those calls say to reconnect. */
+  optional?: string[];
   /** Slack names its user-token scopes `user_scope`. */
   scopeParam?: string;
   extraParams?: Record<string, string>;
@@ -167,6 +170,20 @@ export interface Provider {
   file?(ctx: CallCtx, id: string): Promise<StoredFile>;
   tools: ToolDef[];
 }
+
+/** What an account connected before Switchboard asked for more access lacks. */
+export function missingScopes(p: Provider, a: { scopes?: string | null }): string[] {
+  if (p.auth.kind !== 'oauth2') return [];
+  // Google reports these three under other names.
+  const has = new Set(['openid', 'email', 'profile', ...(a.scopes ?? '').split(/[\s,]+/)]);
+  return p.auth.scopes.filter((s) => !has.has(s));
+}
+
+export const lessAccess = (p: Provider, label: string) =>
+  new ToolError(
+    'needs_reauth',
+    `The ${p.displayName} account "${label}" was connected with less access than this needs. Nothing was changed. Ask the owner to open Switchboard's admin page and click Reconnect, leaving every box ticked.`,
+  );
 
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 const inflight = new Map<string, Promise<repo.Credential>>();
@@ -257,6 +274,15 @@ export class CallCtx {
     } finally {
       await repo.releaseRefreshLease(env.db, account.id);
     }
+  }
+
+  /** Refuses, before anything is tried, when the account was connected without any of these scopes. */
+  needs(anyOf: string[]): void {
+    const missing = missingScopes(this.provider, this.account);
+    const known = this.provider.auth.kind === 'oauth2' ? this.provider.auth.scopes : [];
+    const useful = anyOf.filter((s) => known.includes(s));
+    if (useful.length && useful.every((s) => missing.includes(s)))
+      throw lessAccess(this.provider, this.account.label);
   }
 
   reauthMessage(): string {

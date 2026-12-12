@@ -10,7 +10,7 @@ import { guideFor, placeFor } from './guides.ts';
 import { adminNav, guidePage, infoPage, layout, loginPage, messagePage } from './pages.ts';
 import { PROVIDERS, providerById } from './providers/index.ts';
 import { instagramHandle } from './providers/instagram.ts';
-import { CallCtx, type OAuthSpec, type Provider, ToolError } from './providers/kit.ts';
+import { CallCtx, missingScopes, type OAuthSpec, type Provider, ToolError } from './providers/kit.ts';
 import { ACTION_NAMES, INSTAGRAM_LIMITS, type Limits, limitsFor, saveLimits } from './providers/limits.ts';
 import {
   checkCsrf,
@@ -566,7 +566,7 @@ async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
     }
     ${
       canOAuth
-        ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}<input type="hidden" name="label" value="${a.label}"><button class="ghost" type="submit">Reconnect</button></form>`
+        ? html`<form method="post" action="/admin/connect/${p.id}">${csrfField}<input type="hidden" name="label" value="${a.label}"><button class="${missingScopes(p, a).length ? 'primary' : 'ghost'}" type="submit">${missingScopes(p, a).length ? 'Reconnect to allow more' : 'Reconnect'}</button></form>`
         : ''
     }
     <details class="more"><summary class="btn ghost" aria-label="More actions for ${a.label}">•••</summary>

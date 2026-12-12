@@ -195,6 +195,21 @@ async function oneMessage(ctx: CallCtx, channel: string, ts: string): Promise<st
 }
 
 // Methods that only read end in one of these. The rest go through slack_write, which asks the owner.
+/** Lists, user groups, Do Not Disturb, presence, stars, emoji and workspace info, which arrived later (docs/adr/0006). */
+const LATER_SCOPES = [
+  'lists:read',
+  'lists:write',
+  'usergroups:read',
+  'usergroups:write',
+  'dnd:read',
+  'dnd:write',
+  'users:write',
+  'stars:read',
+  'stars:write',
+  'emoji:read',
+  'team:read',
+];
+
 const READS =
   /^search\.|\.(list|info|get|history|replies|members|getPresence|lookupByEmail|getPermalink|teamInfo)$/;
 // These act on the sign-in or the app itself, not on the workspace.
@@ -440,7 +455,9 @@ export const slackProvider: Provider = {
       'canvases:write',
       'users.profile:read',
       'users.profile:write',
+      ...LATER_SCOPES,
     ],
+    optional: LATER_SCOPES,
     pkce: false,
     clientId: (env) => env.config.SLACK_CLIENT_ID,
     clientSecret: (env) => env.config.SLACK_CLIENT_SECRET,
@@ -752,7 +769,7 @@ export const slackProvider: Provider = {
     tool({
       name: 'slack_read',
       description:
-        'Calls any Slack Web API method that only reads, e.g. reactions.get, pins.list, bookmarks.list, files.list, reminders.list, conversations.members, users.profile.get.',
+        'Calls any Slack Web API method that only reads, e.g. reactions.get, pins.list, bookmarks.list, files.list, reminders.list, slackLists.items.list, usergroups.list, dnd.info, emoji.list, team.info, conversations.members, users.profile.get.',
       kind: 'read',
       input: z.object({
         method,
@@ -769,7 +786,7 @@ export const slackProvider: Provider = {
     tool({
       name: 'slack_write',
       description:
-        'Calls any Slack Web API method that changes something, for what the other tools do not cover: reactions.add and .remove, pins.add, chat.scheduleMessage, conversations.create, .invite, .setTopic and .archive, bookmarks.add, reminders.add, canvases.create, users.profile.set (status), files.delete.',
+        'Calls any Slack Web API method that changes something, for what the other tools do not cover: reactions.add and .remove, pins.add, chat.scheduleMessage, conversations.create, .invite, .setTopic and .archive, bookmarks.add, reminders.add, canvases.create, users.profile.set (status), users.setPresence, dnd.setSnooze, usergroups.create, slackLists.create, files.delete.',
       kind: 'write',
       input: z.object({ method, params }),
       async preview(ctx, i) {

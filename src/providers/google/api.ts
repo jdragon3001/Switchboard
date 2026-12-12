@@ -1,4 +1,4 @@
-// The whole Google API for Gmail, Drive, Calendar, Docs, Sheets and Slides, through Google's own Discovery
+// The whole Google API for Gmail, Drive, Calendar, Docs, Sheets, Slides, Forms, Meet and Contacts, through Google's own Discovery
 // documents: google_discover shows what exists, google_read calls any GET method, google_write any other.
 import { z } from 'zod';
 import { b64Utf8, truncate, untrusted } from '../../text.ts';
@@ -11,9 +11,14 @@ const SERVICES = {
   docs: 'v1',
   sheets: 'v4',
   slides: 'v1',
+  forms: 'v1',
+  meet: 'v2',
+  people: 'v1',
 } as const;
 type Service = keyof typeof SERVICES;
-const service = z.enum(Object.keys(SERVICES) as [Service, ...Service[]]);
+const service = z
+  .enum(Object.keys(SERVICES) as [Service, ...Service[]])
+  .describe('meet holds call records and transcripts; people holds contacts.');
 
 interface Param {
   type?: string;
@@ -32,6 +37,7 @@ interface Method {
   parameters?: Record<string, Param>;
   request?: { $ref: string };
   response?: { $ref: string };
+  scopes?: string[];
   supportsMediaUpload?: boolean;
   mediaUpload?: { protocols?: { simple?: { path: string } } };
 }
@@ -55,11 +61,17 @@ interface Discovery extends Resource {
 
 const docs = new Map<Service, Promise<Discovery>>();
 
+/** Google's central list leaves out its newer APIs, which publish their own. */
+const discoveryUrl = (s: Service) =>
+  s === 'forms' || s === 'meet'
+    ? `https://${s}.googleapis.com/$discovery/rest?version=${SERVICES[s]}`
+    : `https://www.googleapis.com/discovery/v1/apis/${s}/${SERVICES[s]}/rest`;
+
 function discovery(ctx: CallCtx, s: Service): Promise<Discovery> {
   let d = docs.get(s);
   if (!d) {
     // Public, so it goes without the account's token.
-    d = ctx.api<Discovery>(`https://www.googleapis.com/discovery/v1/apis/${s}/${SERVICES[s]}/rest`, {
+    d = ctx.api<Discovery>(discoveryUrl(s), {
       auth: () => ({}),
       reauthOn401: false,
     });
@@ -148,6 +160,7 @@ async function call(
   const m = findMethod(d, i.service, i.method);
   if (upload && !m.supportsMediaUpload)
     throw new ToolError('invalid_input', `${i.method} does not take a file upload`);
+  ctx.needs(m.scopes ?? []);
   const url = buildUrl(d, i.service, m, i.params, !!upload);
   const init: RequestInit = { method: m.httpMethod };
   if (upload) {
@@ -258,7 +271,7 @@ export const apiTools = [
   tool({
     name: 'google_write',
     description:
-      'Calls any Google API method that changes something (POST, PUT, PATCH, DELETE) on one account: send mail, create or edit events, Docs, Sheets and Slides, create, move, share or delete Drive files. `upload` attaches file content to methods that accept it, such as drive files.create.',
+      'Calls any Google API method that changes something (POST, PUT, PATCH, DELETE) on one account: send mail, create or edit events, Docs, Sheets, Slides, Forms, Meet calls and contacts (service "people"), create, move, share or delete Drive files. `upload` attaches file content to methods that accept it, such as drive files.create.',
     kind: 'write',
     input: z.object({
       service,
@@ -280,6 +293,7 @@ export const apiTools = [
       const m = findMethod(await discovery(ctx, i.service), i.service, i.method);
       if (m.httpMethod === 'GET')
         throw new ToolError('invalid_input', `${i.method} only reads: use google_read`);
+      ctx.needs(m.scopes ?? []);
       return {
         action: `${m.httpMethod === 'DELETE' ? 'Delete' : 'Change'} in Google ${i.service}: ${i.method}`,
         summary: `As ${ctx.account.display_name ?? ctx.account.label}`,

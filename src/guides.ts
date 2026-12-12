@@ -72,7 +72,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
     case 'google':
       return {
         intro:
-          'Connects Gmail, Drive, Calendar, Docs, Sheets and Slides. You create one Google app once, about 15 minutes. After that, each Google account signs in through it in a few clicks.',
+          'Connects Gmail, Drive, Calendar, Docs, Sheets, Slides, Forms, Meet and Contacts. You create one Google app once, about 15 minutes. After that, each Google account signs in through it in a few clicks.',
         once: {
           title: 'One-time setup: create your Google app',
           steps: [
@@ -83,7 +83,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
               'Click the project menu at the top of the page, then **New project**. Name it `switchboard`, click **Create**, and check that it is selected at the top before going on.',
             ),
             s(
-              'Open the [API Library](https://console.cloud.google.com/apis/library). Search for each of these and click **Enable**: **Gmail API**, **Google Drive API**, **Google Calendar API**, **Google Docs API**, **Google Sheets API** and **Google Slides API**.',
+              'Open the [API Library](https://console.cloud.google.com/apis/library). Search for each of these and click **Enable**: **Gmail API**, **Google Drive API**, **Google Calendar API**, **Google Docs API**, **Google Sheets API**, **Google Slides API**, **Google Forms API**, **Google Meet API** and **People API** (your contacts).',
             ),
             s(
               'Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and click **Get started**. Enter the app name `Switchboard` and your email as the support email. Choose **External** as the audience, enter your email as the contact, agree to the policy and click **Create**.',
@@ -131,7 +131,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
         notes: [
           'An unverified Google app can be used by up to 100 Google accounts in total, which is plenty for one person.',
           'Claude can read and change everything the account can: send mail, edit files, events, Docs, Sheets and Slides, and share or delete files. Whether a change runs at once, waits for your approval, or is refused depends on the mode in **Settings**.',
-          'Connected a Google account before full access arrived? Click **Reconnect** on it once, so Google grants the new permissions.',
+          'Does an account show **Reconnect to allow more**? Switchboard has learned something new since you connected it. Enable any API from step 3 you have not enabled yet, then click the button once. Until then everything else keeps working.',
         ],
         problems: [
           {

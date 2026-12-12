@@ -1,8 +1,20 @@
 import { type Provider, ToolError } from '../kit.ts';
 import { apiTools } from './api.ts';
 import { calendarTools } from './calendar.ts';
+import { contactTools } from './contacts.ts';
 import { driveTools, openDriveFile } from './drive.ts';
+import { folderTools } from './folders.ts';
 import { gmailTools, openAttachment } from './gmail.ts';
+
+/** Gmail rules, contacts and Meet, which arrived later (docs/adr/0006). */
+const LATER_SCOPES = [
+  'https://www.googleapis.com/auth/gmail.settings.basic',
+  'https://www.googleapis.com/auth/contacts',
+  'https://www.googleapis.com/auth/contacts.other.readonly',
+  'https://www.googleapis.com/auth/directory.readonly',
+  'https://www.googleapis.com/auth/meetings.space.created',
+  'https://www.googleapis.com/auth/meetings.space.readonly',
+];
 
 /** Full access, so google_write can do anything the owner can. The mode decides whether it may. */
 export const GOOGLE_API_SCOPES = [
@@ -12,6 +24,7 @@ export const GOOGLE_API_SCOPES = [
   'https://www.googleapis.com/auth/documents',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/presentations',
+  ...LATER_SCOPES,
 ];
 
 export const google: Provider = {
@@ -22,6 +35,7 @@ export const google: Provider = {
     authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
     tokenUrl: 'https://oauth2.googleapis.com/token',
     scopes: ['openid', 'email', 'profile', ...GOOGLE_API_SCOPES],
+    optional: LATER_SCOPES,
     // offline + consent: Google returns a refresh token every time, even when reconnecting an account.
     extraParams: { access_type: 'offline', prompt: 'consent', include_granted_scopes: 'false' },
     pkce: true,
@@ -49,5 +63,5 @@ export const google: Provider = {
     const rest = id.slice(at + 1);
     return id.startsWith('gmail/') ? openAttachment(ctx, rest) : openDriveFile(ctx, rest);
   },
-  tools: [...gmailTools, ...driveTools, ...calendarTools, ...apiTools],
+  tools: [...gmailTools, ...folderTools, ...driveTools, ...calendarTools, ...contactTools, ...apiTools],
 };

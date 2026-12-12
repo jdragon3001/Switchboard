@@ -6,13 +6,13 @@ Each app has a guide below. The same guides appear in Switchboard's admin page, 
 
 ## Google
 
-Connects Gmail, Drive, Calendar, Docs, Sheets and Slides. You create one Google app once, about 15 minutes. After that, each Google account signs in through it in a few clicks.
+Connects Gmail, Drive, Calendar, Docs, Sheets, Slides, Forms, Meet and Contacts. You create one Google app once, about 15 minutes. After that, each Google account signs in through it in a few clicks.
 
 ### One-time setup: create your Google app
 
 1. Sign in to [Google Cloud console](https://console.cloud.google.com) with any Google account. It needn't be one you will connect.
 2. Click the project menu at the top of the page, then **New project**. Name it `switchboard`, click **Create**, and check that it is selected at the top before going on.
-3. Open the [API Library](https://console.cloud.google.com/apis/library). Search for each of these and click **Enable**: **Gmail API**, **Google Drive API**, **Google Calendar API**, **Google Docs API**, **Google Sheets API** and **Google Slides API**.
+3. Open the [API Library](https://console.cloud.google.com/apis/library). Search for each of these and click **Enable**: **Gmail API**, **Google Drive API**, **Google Calendar API**, **Google Docs API**, **Google Sheets API**, **Google Slides API**, **Google Forms API**, **Google Meet API** and **People API** (your contacts).
 4. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and click **Get started**. Enter the app name `Switchboard` and your email as the support email. Choose **External** as the audience, enter your email as the contact, agree to the policy and click **Create**.
 5. Open the **Branding** tab. Set the app home page to `https://<host>`, the privacy policy to `https://<host>/privacy` and the terms of service to `https://<host>/terms`. Under **Authorized domains**, add `<host without its first part>`. Click **Save**. Google won't publish the app without these.
 6. Open the **Audience** tab. Click **Publish app**, then **Confirm**, so the status reads **In production**. In Testing mode, Google signs your accounts out every 7 days.
@@ -28,6 +28,12 @@ Connects Gmail, Drive, Calendar, Docs, Sheets and Slides. You create one Google 
    https://www.googleapis.com/auth/documents
    https://www.googleapis.com/auth/spreadsheets
    https://www.googleapis.com/auth/presentations
+   https://www.googleapis.com/auth/gmail.settings.basic
+   https://www.googleapis.com/auth/contacts
+   https://www.googleapis.com/auth/contacts.other.readonly
+   https://www.googleapis.com/auth/directory.readonly
+   https://www.googleapis.com/auth/meetings.space.created
+   https://www.googleapis.com/auth/meetings.space.readonly
    ```
 
 8. Open the **Clients** tab and click **Create client**. Choose **Web application** and name it `Switchboard`. Under **Authorized redirect URIs**, add `https://<host>/callback/google`. If you also run Switchboard on your own computer, add `http://localhost:8787/callback/google` too. Click **Create**.
@@ -44,7 +50,7 @@ Connects Gmail, Drive, Calendar, Docs, Sheets and Slides. You create one Google 
 
 - An unverified Google app can be used by up to 100 Google accounts in total, which is plenty for one person.
 - Claude can read and change everything the account can: send mail, edit files, events, Docs, Sheets and Slides, and share or delete files. Whether a change runs at once, waits for your approval, or is refused depends on the mode in **Settings**.
-- Connected a Google account before full access arrived? Click **Reconnect** on it once, so Google grants the new permissions.
+- Does an account show **Reconnect to allow more**? Switchboard has learned something new since you connected it. Enable any API from step 3 you have not enabled yet, then click the button once. Until then everything else keeps working.
 
 ### If something goes wrong
 
@@ -102,6 +108,17 @@ Connects any number of Slack workspaces. You create one Slack app once, from a r
          - canvases:write
          - users.profile:read
          - users.profile:write
+         - lists:read
+         - lists:write
+         - usergroups:read
+         - usergroups:write
+         - dnd:read
+         - dnd:write
+         - users:write
+         - stars:read
+         - stars:write
+         - emoji:read
+         - team:read
    settings:
      org_deploy_enabled: false
      socket_mode_enabled: false
