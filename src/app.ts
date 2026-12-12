@@ -21,7 +21,7 @@ export function createApp(getEnv: (c: unknown) => Promise<Env>): Hono<AppEnv> {
     h.set('X-Frame-Options', 'DENY');
     h.set(
       'Content-Security-Policy',
-      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
     );
     if (c.req.url.startsWith('https://')) h.set('Strict-Transport-Security', 'max-age=31536000');
   });

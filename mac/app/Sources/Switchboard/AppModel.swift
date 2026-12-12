@@ -125,6 +125,7 @@ final class AppModel {
         if accounts != s.accounts { accounts = s.accounts }
         if approvals != s.approvals { approvals = s.approvals }
         if changed { MainWindow.dataChanged() }
+        NSApp.dockTile.badgeLabel = approvals.isEmpty ? nil : String(approvals.count)
         let pending = Set(s.approvals.map(\.id))
         for a in s.approvals where !notified.contains(a.id) {
             notified.insert(a.id)

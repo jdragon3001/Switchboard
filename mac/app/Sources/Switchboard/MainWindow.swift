@@ -124,12 +124,24 @@ final class Pages: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// Reloads a list that changed, unless the owner is in the middle of typing.
+    /// Reloads the page when something changed. While the owner is typing, only the waiting changes are swapped in.
     func reloadIfIdle() {
-        guard let path = web.url?.path, ["/admin", "/admin/settings"].contains(path) else { return }
-        let typing = "[...document.querySelectorAll('input')].some(i => i.value !== i.defaultValue || i.checked !== i.defaultChecked) || !!document.querySelector('.secret')"
-        web.evaluateJavaScript(typing) { [weak self] busy, _ in
-            if busy as? Bool == false { self?.web.load(URLRequest(url: self!.client.baseURL.appendingPathComponent(path))) }
+        guard let path = web.url?.path, path.hasPrefix("/admin") else { return }
+        let script = """
+            const typing = [...document.querySelectorAll('input')].some(i => i.type !== 'hidden' && (i.value !== i.defaultValue || i.checked !== i.defaultChecked))
+              || !!document.querySelector('.secret');
+            if (!typing && onAList) return true;
+            const page = await (await fetch(onAList ? location.pathname : '/admin')).text();
+            const fresh = new DOMParser().parseFromString(page, 'text/html').getElementById('waiting');
+            const old = document.getElementById('waiting');
+            if (fresh && old) old.replaceWith(fresh);
+            return false;
+            """
+        let lists = ["/admin", "/admin/settings", "/admin/activity"]
+        let onAList = lists.contains(path) || path.hasPrefix("/admin/guide/")
+        web.callAsyncJavaScript(script, arguments: ["onAList": onAList], in: nil, in: .page) { [weak self] result in
+            guard let self, case .success(let idle) = result, idle as? Bool == true else { return }
+            self.web.load(URLRequest(url: self.client.baseURL.appendingPathComponent(path)))
         }
     }
 

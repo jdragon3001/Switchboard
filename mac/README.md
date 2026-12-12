@@ -25,7 +25,7 @@ The first launch of an ad-hoc signed app may need right-click, Open. Rebuilding 
 
 ## Run
 
-The app has a Dock icon, which opens its window, and a menu-bar icon with the same content. Closing the window leaves it running. It shows connection status, the mode (Auto / Ask every time / Read-only), pending approvals with Approve and Deny (also as notifications), your Instagram accounts, Open admin page, Start at login, and Quit. "Start at login" works best with the app in `~/Applications` or `/Applications`.
+The app has a Dock icon, which opens its window, and a menu-bar icon with the same content. Closing the window leaves it running. It shows connection status, the mode (Auto / Ask every time / Read-only), pending approvals with Approve and Deny (at the top of every page, in the menu, as notifications, and as a number on the Dock icon), your Instagram accounts, Open admin page, Start at login, and Quit. "Start at login" works best with the app in `~/Applications` or `/Applications`.
 
 To sign an Instagram account in, click **Sign in** next to it. A Chrome window opens on that account's profile at the Instagram login page; sign in normally and the window closes itself and reports back. If the helper still has Chrome open for that account it waits for it to close (about a minute and a half after its last action).
 

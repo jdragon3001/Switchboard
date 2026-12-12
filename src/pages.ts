@@ -265,13 +265,13 @@ export function inlineMd(t: string) {
   );
 }
 
-export function guidePage(appName: string, g: Guide, csrf: string) {
+export function guidePage(appName: string, g: Guide, csrf: string, waiting: Html) {
   const section = (sec: Section) => html`<div class="panel guide"><h3>${sec.title}</h3><ol>
 ${sec.steps.map((st) => html`<li>${inlineMd(st.text)}${st.code ? html`<pre><code>${st.code}</code></pre>` : ''}</li>`)}
 </ol></div>`;
   return layout(
     `${appName} setup`,
-    html`<a class="back" href="/admin">← Accounts</a>
+    html`${waiting}<a class="back" href="/admin">← Accounts</a>
 <h1>Connect ${appName}</h1>
 <p class="lead">${inlineMd(g.intro)}</p>
 ${g.once ? section(g.once) : ''}

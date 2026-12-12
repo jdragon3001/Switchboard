@@ -298,3 +298,32 @@ test('a Google sign-in started in the Mac app finishes in a browser with no sess
   assert.equal((await repo.findAccount(ctx.env.db, 'google', 'Work'))?.status, 'active');
   assert.equal((await ctx.request(`/callback/google?code=c&state=${state}`)).status, 400);
 });
+
+test('a waiting change is at the top of every admin page, and deciding it there returns to that page', async () => {
+  const ctx = await setup();
+  await withGoogle(ctx);
+  const call = callTool(ctx.env, 'gmail_send', {
+    account: 'Foundry',
+    to: 'a@x.test',
+    subject: 'Hi there',
+    body: 'b',
+  });
+  while (!(await repo.pendingApprovals(ctx.env.db)).length) await new Promise((r) => setTimeout(r, 20));
+  const cookie = await login(ctx.request);
+  const page = async (path: string) => (await ctx.request(path, { headers: { Cookie: cookie } })).text();
+  for (const path of ['/admin', '/admin/activity', '/admin/settings', '/admin/guide/slack'])
+    assert.match(await page(path), /id="waiting"[\s\S]*Send an email[\s\S]*Hi there[\s\S]*<h1>/, path);
+  const html = await page('/admin/activity');
+  const id = /approvals\/(ap_[^/]+)\/deny/.exec(html)?.[1];
+  const decide = (back: string) => {
+    const f = form({ csrf: csrfFrom(html), back });
+    return ctx.request(`/admin/approvals/${id}/deny`, { ...f, headers: { ...f.headers, Cookie: cookie } });
+  };
+  assert.match(
+    (await decide('/admin/activity')).headers.get('location') ?? '',
+    /^\/admin\/activity\?msg=Denied/,
+  );
+  assert.match((await decide('//evil.test')).headers.get('location') ?? '', /^\/admin\?msg=/);
+  await call;
+  assert.doesNotMatch(await page('/admin'), /Waiting for you/);
+});

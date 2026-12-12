@@ -106,10 +106,11 @@ export function adminRoutes(app: Hono<AppEnv>): void {
     const g = await guard(c, false);
     if (g instanceof Response) return g;
     const rows = await repo.recentAudit(c.var.env.db);
+    const csrf = await csrfToken(c.var.env, g.session);
     return c.html(
       layout(
         'Activity',
-        html`<div class="page-head"><h1>Activity</h1><p>Recent tool calls from Claude</p></div>
+        html`${await waitingFor(c.var.env, csrf, '/admin/activity')}<div class="page-head"><h1>Activity</h1><p>Recent tool calls from Claude</p></div>
 <div class="panel"><div class="table-wrap"><table>
 <tr><th>Time (UTC)</th><th>Tool</th><th>Account</th><th>Result</th><th>Duration</th></tr>
 ${rows.map(
@@ -121,7 +122,7 @@ ${rows.map(
 )}
 </table></div></div>
 <p class="foot">Only the tool, account, result and time are recorded, never what was searched or read.</p>`,
-        adminNav('activity', await csrfToken(c.var.env, g.session)),
+        adminNav('activity', csrf),
       ),
     );
   });
@@ -133,7 +134,9 @@ ${rows.map(
     const p = providerById(c.req.param('provider'));
     const guide = p && guideFor(p.id, placeFor(env.config.PUBLIC_URL));
     if (!p || !guide) return c.html(messagePage('No guide', 'There is no guide for that app.'), 404);
-    return c.html(guidePage(p.displayName, guide, await csrfToken(env, g.session)));
+    const csrf = await csrfToken(env, g.session);
+    const waiting = await waitingFor(env, csrf, `/admin/guide/${p.id}`);
+    return c.html(guidePage(p.displayName, guide, csrf, waiting));
   });
 
   app.post('/admin/connect/:provider', async (c) => {
@@ -293,6 +296,8 @@ ${rows.map(
     const g = await guard(c, true);
     if (g instanceof Response) return g;
     const approve = c.req.param('decision') === 'approve';
+    const back = String(g.form.back ?? '');
+    const page = /^\/admin(\/[a-z]+)*$/.test(back) ? back : '/admin';
     const status = await decide(c.var.env, c.req.param('id'), approve);
     const msg =
       status === 'expired'
@@ -300,7 +305,7 @@ ${rows.map(
         : approve
           ? 'Approved. Claude sees the result. Instagram actions run on your Mac, so they can take a few minutes.'
           : 'Denied. Nothing was changed.';
-    return done(c, msg, status === 'expired' ? 'bad' : 'ok', '/admin/settings');
+    return done(c, msg, status === 'expired' ? 'bad' : 'ok', page);
   });
 
   app.post('/admin/limits/:id', async (c) => {
@@ -511,6 +516,31 @@ const LOGO: Record<string, [string, string]> = {
   linear: ['L', '#5e6ad2'],
 };
 
+/** The changes waiting for a decision, at the top of every admin page. The Mac app swaps in a fresh #waiting. */
+async function waitingFor(env: Env, csrf: string, page: string) {
+  const approvals = await repo.pendingApprovals(env.db);
+  const fields = html`<input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="back" value="${page}">`;
+  return html`<div id="waiting">${
+    approvals.length
+      ? html`<section class="group">
+  <div class="group-head"><h2>Waiting for you</h2><span class="count">${approvals.length}</span></div>
+  <div class="panel list">
+    ${approvals.map(
+      (a) => html`<div class="approval">
+      <div><b>${a.action}</b> <span class="muted">· ${providerById(a.provider)?.displayName ?? a.provider} "${a.label}" (${a.display_name})</span></div>
+      <div>${a.summary}</div>
+      <pre>${a.details}</pre>
+      <div class="actions">
+        <form method="post" action="/admin/approvals/${a.id}/approve">${fields}<button class="primary" type="submit">Approve</button></form>
+        <form method="post" action="/admin/approvals/${a.id}/deny">${fields}<button class="ghost" type="submit">Deny</button></form>
+      </div></div>`,
+    )}
+  </div>
+</section>`
+      : ''
+  }</div>`;
+}
+
 async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
   const accounts = await repo.listAccounts(env.db);
   const csrfField = html`<input type="hidden" name="csrf" value="${csrf}">`;
@@ -568,7 +598,7 @@ async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
   return layout(
     'Accounts',
     html`${msg ? html`<div class="flash ${bad ? 'bad' : ''}" role="status">${msg}</div>` : ''}
-<div class="page-head"><h1>Accounts</h1><p>${accounts.length} connected</p></div>
+${await waitingFor(env, csrf, '/admin')}<div class="page-head"><h1>Accounts</h1><p>${accounts.length} connected</p></div>
 <div class="panel connector"><span>Claude connector URL</span><code>${env.config.PUBLIC_URL}/mcp</code></div>
 ${PROVIDERS.map(app)}
 <div class="group">
@@ -589,9 +619,9 @@ async function settingsPage(
   bad = false,
   paired?: { name: string; token: string },
 ) {
-  const [mode, approvals, devices, accounts] = await Promise.all([
+  const [mode, waiting, devices, accounts] = await Promise.all([
     repo.getMode(env.db),
-    repo.pendingApprovals(env.db),
+    waitingFor(env, csrf, '/admin/settings'),
     repo.listDevices(env.db),
     repo.listAccounts(env.db, 'instagram'),
   ]);
@@ -604,7 +634,7 @@ async function settingsPage(
   return layout(
     'Settings',
     html`${msg ? html`<div class="flash ${bad ? 'bad' : ''}" role="status">${msg}</div>` : ''}
-<div class="page-head"><h1>Settings</h1><p>The same settings as the Switchboard menu-bar app</p></div>
+${waiting}<div class="page-head"><h1>Settings</h1><p>The same settings as the Switchboard menu-bar app</p></div>
 <section class="group">
   <div class="group-head"><h2>Mode</h2></div>
   <form class="panel modes" method="post" action="/admin/mode">${csrfField}
@@ -614,25 +644,6 @@ async function settingsPage(
     )}
     <div><button class="primary" type="submit">Save mode</button></div>
   </form>
-</section>
-<section class="group">
-  <div class="group-head"><h2>Waiting for you</h2><span class="count">${approvals.length}</span></div>
-  <div class="panel list">
-    ${
-      approvals.length
-        ? approvals.map(
-            (a) => html`<div class="approval">
-      <div><b>${a.action}</b> <span class="muted">· ${providerById(a.provider)?.displayName ?? a.provider} "${a.label}" (${a.display_name})</span></div>
-      <div>${a.summary}</div>
-      <pre>${a.details}</pre>
-      <div class="actions">
-        <form method="post" action="/admin/approvals/${a.id}/approve">${csrfField}<button class="primary" type="submit">Approve</button></form>
-        <form method="post" action="/admin/approvals/${a.id}/deny">${csrfField}<button class="ghost" type="submit">Deny</button></form>
-      </div></div>`,
-          )
-        : html`<div class="empty">Nothing is waiting.</div>`
-    }
-  </div>
 </section>
 ${
   limits.length

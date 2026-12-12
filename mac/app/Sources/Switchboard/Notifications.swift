@@ -47,7 +47,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate, @unchecke
         switch response.actionIdentifier {
         case "approve": await MainActor.run { AppModel.shared.decide(approvalID: id, approve: true) }
         case "deny": await MainActor.run { AppModel.shared.decide(approvalID: id, approve: false) }
-        default: break
+        default: await MainActor.run { MainWindow.show() } // the notification itself was clicked
         }
     }
 
