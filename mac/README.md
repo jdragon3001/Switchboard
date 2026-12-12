@@ -21,11 +21,11 @@ The helper and its one dependency are copied inside the app, so the app is self-
 1. On the admin page click **Pair a Mac**. Copy the web address and the device token (`sbd_…`, shown once).
 2. Open `Switchboard.app`. On first run a window asks for both; they go to the Keychain (service `Switchboard`, accounts `base_url` and `token`).
 
-The first launch of an ad-hoc signed app may need right-click, Open. Rebuilding changes the signature, so macOS may ask again for Keychain access: choose Always Allow.
+The first launch of an ad-hoc signed app may need right-click, Open. Rebuilding changes the signature, so macOS may ask again for Keychain access: choose Always Allow. Build with `SIGN_ID="Apple Development: …"` (from `security find-identity -v -p codesigning`) to be asked only once.
 
 ## Run
 
-The menu-bar icon shows connection status, the mode (Auto / Ask every time / Read-only), pending approvals with Approve and Deny (also as notifications), your Instagram accounts, Open admin page, Start at login, and Quit. "Start at login" works best with the app in `~/Applications` or `/Applications`.
+The app has a Dock icon, which opens its window, and a menu-bar icon with the same content. Closing the window leaves it running. It shows connection status, the mode (Auto / Ask every time / Read-only), pending approvals with Approve and Deny (also as notifications), your Instagram accounts, Open admin page, Start at login, and Quit. "Start at login" works best with the app in `~/Applications` or `/Applications`.
 
 To sign an Instagram account in, click **Sign in** next to it. A Chrome window opens on that account's profile at the Instagram login page; sign in normally and the window closes itself and reports back. If the helper still has Chrome open for that account it waits for it to close (about a minute and a half after its last action).
 

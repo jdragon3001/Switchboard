@@ -5,9 +5,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppModel.shared.start()
-            if !AppModel.shared.isPaired { PairingWindow.show() }
+            // Opened by hand it shows its window; started at login, it stays quietly in the Dock and menu bar.
+            let event = NSAppleEventManager.shared().currentAppleEvent
+            let atLogin = event?.eventID == kAEOpenApplication
+                && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+            if !AppModel.shared.isPaired { PairingWindow.show() } else if !atLogin { MainWindow.show() }
         }
     }
+
+    // A click on the Dock icon.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        MainActor.assumeIsolated {
+            if AppModel.shared.isPaired { MainWindow.show() } else { PairingWindow.show() }
+        }
+        return false
+    }
+
+    // Closing the window leaves the app running: the Mac does the Instagram work.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { AppModel.shared.quitCleanup() }

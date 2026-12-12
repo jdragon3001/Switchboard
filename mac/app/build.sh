@@ -22,10 +22,12 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/agent"
 cp "$bin" "$app/Contents/MacOS/Switchboard"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
+cp "$here/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 rsync -a --exclude test --exclude dev --exclude .gitignore \
   "$agent/src" "$agent/package.json" "$agent/node_modules" "$app/Contents/Resources/agent/"
 
-codesign --force --deep --sign - "$app"
+# A named identity keeps the same signature across builds, so macOS asks for Keychain access only once.
+codesign --force --deep --sign "${SIGN_ID:--}" "$app"
 codesign --verify --deep --strict "$app"
 echo "Built $app"
 
