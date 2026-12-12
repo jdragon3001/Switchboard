@@ -92,6 +92,39 @@ test('read_inbox and read_thread round trip', async () => {
   await stop();
 });
 
+test('read_thread hands pictures to the Worker and reports only their ids', async () => {
+  const saved: string[] = [];
+  const runner = createRunner({
+    api: {
+      ...createApi(fake.url, fake.token),
+      saveFile: async (name, type, bytes) => {
+        if (saved.length) throw new Error('HTTP 500');
+        return `upload:${saved.push(`${name} ${type} ${bytes.length}`)}`;
+      },
+    },
+    driver: {
+      ...driver,
+      readThread: async () => [
+        { from: 'them', text: '', media: [{ kind: 'image', data: { bytes: new Uint8Array(3), type: 'image/jpeg' } }] },
+        { from: 'me', text: 'see', media: [{ kind: 'image', data: { bytes: new Uint8Array(4), type: 'image/png' } }, { kind: 'other' }] },
+      ],
+    },
+    baseUrl: fake.url,
+    token: fake.token,
+    log: () => {},
+  });
+  await runner.handleJob({ id: 'jb_pic', account_id: 'def', username: 'main', op: 'read_thread', args: { username: 'dana' } });
+  assert.deepEqual(saved, ['instagram-1.jpg image/jpeg 3']);
+  // One that could not be saved is still listed, without a file.
+  assert.deepEqual(await fake.waitForResult('jb_pic'), {
+    ok: true,
+    result: { messages: [
+      { from: 'them', text: '', media: [{ kind: 'image', file: 'upload:1' }] },
+      { from: 'me', text: 'see', media: [{ kind: 'image' }, { kind: 'other' }] },
+    ] },
+  });
+});
+
 test('send_dm downloads an outside https image without the token, then deletes it', async () => {
   const runner = createRunner({
     api: createApi(fake.url, fake.token),
@@ -103,7 +136,7 @@ test('send_dm downloads an outside https image without the token, then deletes i
     fetch: async (u, init) => fetch(String(u).replace('https://img.test', fake.url), init),
     resolve: async () => ['93.184.216.34'],
   });
-  await runner.handleJob({ id: 'jb_4', account_id: 'def', username: 'main', op: 'send_dm', args: { username: 'dana', text: 'yo', image_url: 'https://img.test/img.png' } });
+  await runner.handleJob({ id: 'jb_4', account_id: 'def', username: 'main', op: 'send_dm', args: { username: 'dana', text: 'yo', media: [{ url: 'https://img.test/img.png', kind: 'image' }] } });
   assert.deepEqual(await fake.waitForResult('jb_4'), { ok: true, result: { sent: true } });
   assert.deepEqual(fake.fetched, [{ path: '/img.png', bearer: false }]);
   assert.equal(files.length, 1);
@@ -112,7 +145,7 @@ test('send_dm downloads an outside https image without the token, then deletes i
 
 test('send_dm refuses a plain http image that is not the Worker', async () => {
   const { stop } = setup();
-  job('jb_5', 'send_dm', { username: 'dana', text: 'x', image_url: `${fake.url}/img.png` });
+  job('jb_5', 'send_dm', { username: 'dana', text: 'x', media: [{ url: `${fake.url}/img.png`, kind: 'image' }] });
   // the fake Worker is http, and /img.png is not under /agent/media/, so it is refused
   assert.equal((await fake.waitForResult('jb_5')).ok, false);
   assert.deepEqual(calls, []);

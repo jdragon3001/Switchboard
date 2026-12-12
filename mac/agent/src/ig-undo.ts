@@ -4,7 +4,7 @@
 // confirm dialog, then VERIFIES the target is gone; if unsure it fails and never retries.
 // Menus were checked live without choosing anything; confirm dialogs and the verification pages were not.
 import type { Locator, Page, Response } from 'playwright-core';
-import { Blocked, NotSupported, type Folder, type Thread } from './driver.ts';
+import { Blocked, NotSupported, type ChatMedia, type Folder, type Message, type Thread } from './driver.ts';
 import { buttonNamed, need, pause, tap, typeLikeAPerson, visible } from './human.ts';
 import { IG, assertNotBlocked, openPost, postPage } from './ig-steps.ts';
 
@@ -458,28 +458,65 @@ const MESSAGES = '[role="article"][aria-roledescription="message"]';
 // Every message in the open thread, oldest first. The owner's hug the right edge of the message pane, which is
 // narrower than the page (the conversation list is beside it). The newest own message reading exactly `tagText`
 // is tagged for a later click.
-export async function readMessages(p: Page, tagText?: string): Promise<{ from: 'me' | 'them'; text: string }[]> {
+export interface PageMessage {
+  from: 'me' | 'them';
+  text: string;
+  media: { kind: 'image' | 'video' | 'post' | 'other'; src?: string; link?: string }[];
+}
+export async function readMessages(p: Page, tagText?: string): Promise<PageMessage[]> {
   await visible(p.locator(MESSAGES), 8000);
   await pause(800, 1500);
   return p.evaluate(
     ([sel, t]) => {
       document.querySelectorAll('[data-sb-target]').forEach((e) => e.removeAttribute('data-sb-target'));
       let hit: HTMLElement | undefined;
-      const out: { from: 'me' | 'them'; text: string }[] = [];
+      const out: PageMessage[] = [];
       for (const el of Array.from(document.querySelectorAll<HTMLElement>(sel as string))) {
         const text = el.innerText.trim();
-        if (!text) continue;
+        const media: PageMessage['media'] = [];
+        const links = Array.from(el.querySelectorAll<HTMLAnchorElement>('a[href*="/p/"], a[href*="/reel/"]'), (a) => a.href.split('?')[0]);
+        for (const link of new Set(links)) media.push({ kind: 'post', link });
+        for (const v of Array.from(el.querySelectorAll('video'))) media.push({ kind: 'video', src: v.currentSrc || v.src });
+        // Emoji and profile pictures are small pictures too. A video's still is not a second picture.
+        if (!media.some((m) => m.kind === 'video'))
+          for (const i of Array.from(el.querySelectorAll('img')))
+            if (i.getBoundingClientRect().width >= 64) media.push({ kind: 'image', src: i.currentSrc || i.src });
+        if (!text && !media.length) media.push({ kind: 'other' });
         const pane = (el.closest('[role="group"]') ?? el.closest('main') ?? document.body).getBoundingClientRect();
         const r = el.getBoundingClientRect();
         const from = pane.right - r.right < r.left - pane.left ? 'me' : 'them';
         if (from === 'me' && text === t) hit = el;
-        out.push({ from, text });
+        out.push({ from, text, media });
       }
       hit?.setAttribute('data-sb-target', '1');
       return out;
     },
     [MESSAGES, tagText],
   );
+}
+
+// Pictures come from Instagram's own file hosts, with the links the page itself uses. Only the newest few are fetched.
+const FILE_HOST = /(^|\.)(cdninstagram\.com|fbcdn\.net)$/;
+const MAX_FILES = 10;
+const MAX_BYTES = 19_000_000;
+export async function withPictures(p: Page, messages: PageMessage[]): Promise<Message[]> {
+  let left = MAX_FILES;
+  const out: Message[] = [];
+  for (const { media, ...m } of messages.slice().reverse()) {
+    const items: ChatMedia[] = [];
+    for (const { src, ...item } of media) {
+      const url = src ? URL.parse(src) : null;
+      const res =
+        url?.protocol === 'https:' && FILE_HOST.test(url.hostname) && left-- > 0
+          ? await p.context().request.get(url.href, { timeout: 30_000 }).catch(() => undefined)
+          : undefined;
+      const bytes = res?.ok() ? await res.body().catch(() => undefined) : undefined;
+      const type = (res?.headers()['content-type'] ?? '').split(';')[0];
+      items.push(bytes?.length && bytes.length <= MAX_BYTES && /^(image|video)\//.test(type) ? { ...item, data: { bytes, type } } : item);
+    }
+    out.unshift(items.length ? { ...m, media: items } : m);
+  }
+  return out;
 }
 
 export async function unsend(p: Page, owner: string, username: string, text: string, cache: Map<string, string>) {

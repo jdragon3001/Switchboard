@@ -16,17 +16,19 @@ export class Unauthorized extends Error {}
 export interface Api {
   nextJob(waitSeconds: number, signal?: AbortSignal): Promise<Job | null>;
   postResult(jobId: string, outcome: JobOutcome): Promise<void>;
+  /** Hands the Worker a picture from a chat and returns the file id Claude can open it by. */
+  saveFile(name: string, type: string, bytes: Uint8Array): Promise<string>;
   postStatus(accountId: string, status: 'active' | 'needs_login'): Promise<void>;
 }
 
 export function createApi(baseUrl: string, token: string, fetchImpl: typeof fetch = fetch): Api {
   const base = baseUrl.replace(/\/+$/, '');
-  async function call(path: string, init: RequestInit & { timeoutMs: number }): Promise<unknown> {
-    const { timeoutMs, signal, ...rest } = init;
+  async function call(path: string, init: RequestInit & { timeoutMs: number; type?: string }): Promise<unknown> {
+    const { timeoutMs, signal, type = 'application/json', ...rest } = init;
     const timeout = AbortSignal.timeout(timeoutMs);
     const res = await fetchImpl(base + path, {
       ...rest,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${token}`, 'content-type': type },
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (res.status === 401) throw new Unauthorized('unauthorized');
@@ -49,6 +51,15 @@ export function createApi(baseUrl: string, token: string, fetchImpl: typeof fetc
         body: JSON.stringify(outcome),
         timeoutMs: 15_000,
       });
+    },
+    async saveFile(name, type, bytes) {
+      const r = await call(`/agent/files?name=${encodeURIComponent(name)}`, {
+        method: 'POST',
+        body: new Uint8Array(bytes),
+        type,
+        timeoutMs: 60_000,
+      });
+      return String((r as { file: unknown }).file);
     },
     async postStatus(accountId, status) {
       await call(`/agent/instagram/${encodeURIComponent(accountId)}/status`, {

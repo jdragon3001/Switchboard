@@ -1,6 +1,16 @@
 import { z } from 'zod';
+import { fileLines, findFile, loadFiles, opened } from '../files.ts';
 import { truncate, untrusted } from '../text.ts';
-import { type CallCtx, inFull, type Provider, ToolError, tool } from './kit.ts';
+import {
+  type CallCtx,
+  fileRef,
+  filesArg,
+  inFull,
+  type Provider,
+  type StoredFile,
+  ToolError,
+  tool,
+} from './kit.ts';
 
 const API = 'https://api.notion.com/v1';
 const VERSION = '2026-03-11';
@@ -49,8 +59,8 @@ function titleOf(o: Obj): string {
   return t ? plain(t.title as RichText[]) : '';
 }
 
-/** Flattens a Notion property value into something short and readable. */
-function propValue(p: Prop): unknown {
+/** Flattens a Notion property value into something short and readable. `ref` gives the id of its nth file. */
+function propValue(p: Prop, ref?: (n: number) => string): unknown {
   const v = p[p.type] as unknown;
   switch (p.type) {
     case 'title':
@@ -73,10 +83,10 @@ function propValue(p: Prop): unknown {
       return (v as Prop) ? propValue(v as Prop) : null;
     case 'rollup': {
       const r = v as Prop;
-      return r?.type === 'array' ? (r.array as Prop[]).map(propValue) : propValue(r);
+      return r?.type === 'array' ? (r.array as Prop[]).map((x) => propValue(x)) : propValue(r);
     }
     case 'files':
-      return (v as { name: string }[]).map((f) => f.name);
+      return (v as { name: string }[]).map((f, n) => (ref ? { name: f.name, file: ref(n) } : f.name));
     case 'unique_id': {
       const u = v as { prefix?: string; number: number };
       return u.prefix ? `${u.prefix}-${u.number}` : u.number;
@@ -96,7 +106,40 @@ interface Block {
   [k: string]: unknown;
 }
 
-function blockLine(b: Block, indent: string): string {
+/** Where Notion keeps a file: its own link, which lasts an hour, or someone else's. */
+interface Hosted {
+  name?: string;
+  caption?: RichText[];
+  file?: { url: string };
+  external?: { url: string };
+}
+
+/** A block's file by the block's id, or one in a property by "<page id>/<property>/<position>". */
+async function openNotionFile(ctx: CallCtx, id: string): Promise<StoredFile> {
+  const [at = '', property, n] = id.split('/');
+  let f: Hosted | undefined;
+  if (property) {
+    const page = await notion<Obj>(ctx, `/pages/${notionId(at)}`);
+    f = (page.properties?.[decodeURIComponent(property)]?.files as Hosted[] | undefined)?.[Number(n)];
+  } else {
+    const b = await notion<Block>(ctx, `/blocks/${notionId(at)}`);
+    f = b[b.type] as Hosted | undefined;
+  }
+  if (f?.external) return (await findFile(ctx.env, f.external.url)).file;
+  if (!f?.file) throw new ToolError('invalid_input', 'There is no file there any more.');
+  // The link carries its own permission, and the token stays with Notion.
+  const res = await ctx.api<Response>(f.file.url, { as: 'response', auth: () => ({}), reauthOn401: false });
+  return { ...opened(res, f.file.url, f.name), link: undefined };
+}
+
+const FILE_BLOCKS = new Set(['image', 'file', 'pdf', 'video', 'audio']);
+
+function blockLine(b: Block, indent: string, ref?: string): string {
+  if (FILE_BLOCKS.has(b.type)) {
+    const f = (b[b.type] ?? {}) as Hosted;
+    const name = f.name || plain(f.caption);
+    return `${indent}[${b.type}${name ? `: ${name}` : ''}]${ref ? ` (file: ${ref})` : ''}`;
+  }
   const d = (b[b.type] ?? {}) as {
     rich_text?: RichText[];
     checked?: boolean;
@@ -138,11 +181,6 @@ function blockLine(b: Block, indent: string): string {
     case 'embed':
     case 'link_preview':
       return `${indent}${d.url ?? ''}`;
-    case 'image':
-    case 'file':
-    case 'pdf':
-    case 'video':
-      return `${indent}[${b.type}]`;
     default:
       return t ? `${indent}${t}` : '';
   }
@@ -167,7 +205,7 @@ async function pageMarkdown(ctx: CallCtx, pageId: string): Promise<{ text: strin
         `/blocks/${id}/children?${q}`,
       );
       for (const b of r.results) {
-        const line = blockLine(b, '  '.repeat(depth));
+        const line = blockLine(b, '  '.repeat(depth), fileRef(ctx, b.id));
         if (line) lines.push(line);
         if (b.has_children && depth < 3 && b.type !== 'child_page' && b.type !== 'child_database')
           await walk(b.id, depth + 1);
@@ -406,6 +444,9 @@ async function discussion(ctx: CallCtx, on: string, id: string): Promise<Comment
 
 const actingAs = (ctx: CallCtx) => ctx.account.display_name ?? ctx.account.label;
 
+const propFile = (ctx: CallCtx, page: string, property: string) => (n: number) =>
+  fileRef(ctx, `${page}/${encodeURIComponent(property)}/${n}`);
+
 const brief = (o: Obj) => ({
   id: o.id,
   kind: o.object === 'page' ? 'page' : 'database',
@@ -431,6 +472,7 @@ export const notionProvider: Provider = {
       displayName: me.bot?.workspace_name ?? me.name ?? 'Notion workspace',
     };
   },
+  file: openNotionFile,
   tools: [
     tool({
       name: 'notion_search',
@@ -461,7 +503,7 @@ export const notionProvider: Provider = {
     tool({
       name: 'notion_read_page',
       description:
-        'Reads a Notion page as Markdown: its properties and its content, including nested blocks.',
+        'Reads a Notion page as Markdown: its properties and its content, including nested blocks. Pictures and files are listed with a `file` id: view_file shows them.',
       kind: 'read',
       input: z.object({
         page_id: z.string().min(1).describe('Page id or URL.'),
@@ -474,7 +516,8 @@ export const notionProvider: Provider = {
         const properties = Object.fromEntries(
           Object.entries(page.properties ?? {})
             .filter(([, p]) => p.type !== 'title')
-            .map(([k, p]) => [k, propValue(p)]),
+
+            .map(([k, p]) => [k, propValue(p, propFile(ctx, page.id, k))]),
         );
         return {
           id: page.id,
@@ -515,7 +558,12 @@ export const notionProvider: Provider = {
           rows: r.results.map((row) => ({
             id: row.id,
             url: row.url,
-            ...Object.fromEntries(Object.entries(row.properties ?? {}).map(([k, p]) => [k, propValue(p)])),
+            ...Object.fromEntries(
+              Object.entries(row.properties ?? {}).map(([k, p]) => [
+                k,
+                propValue(p, propFile(ctx, row.id, k)),
+              ]),
+            ),
           })),
           next_cursor: r.next_cursor ?? undefined,
         };
@@ -635,6 +683,52 @@ export const notionProvider: Provider = {
           page_id: id,
           note: r.warnings?.length ? 'Edited, but some of it was skipped: see warnings.' : 'Edited.',
           warnings: r.warnings?.length ? untrusted(JSON.stringify(r.warnings)) : undefined,
+        };
+      },
+    }),
+
+    tool({
+      name: 'notion_add_files',
+      description: 'Adds pictures, PDFs, videos or other files at the end of a Notion page.',
+      kind: 'write',
+      input: z.object({ page_id: z.string().min(1).describe('Page id or URL.'), files: filesArg }),
+      async preview(ctx, i) {
+        const page = await notion<Obj>(ctx, `/pages/${notionId(i.page_id)}`);
+        return {
+          action: 'Add files to a Notion page',
+          summary: `${i.files.map((f) => f.name).join(', ')} on "${titleOf(page) || page.id}", as ${actingAs(ctx)}`,
+          details: `Page: ${titleOf(page)}\n${page.url ?? ''}\n${await fileLines(ctx.env, i.files)}`,
+        };
+      },
+      async run(ctx, i) {
+        const children: object[] = [];
+        for (const f of await loadFiles(ctx.env, i.files)) {
+          const up = await notion<{ id: string }>(ctx, '/file_uploads', {
+            filename: f.name,
+            content_type: f.type,
+          });
+          const body = new FormData();
+          body.set('file', new Blob([f.bytes], { type: f.type }), f.name);
+          await ctx.api(`${API}/file_uploads/${up.id}/send`, {
+            method: 'POST',
+            headers: { 'Notion-Version': VERSION },
+            body,
+          });
+          const media = f.type.split('/')[0] as string;
+          const type =
+            f.type === 'application/pdf'
+              ? 'pdf'
+              : ['image', 'video', 'audio'].includes(media)
+                ? media
+                : 'file';
+          children.push({ type, [type]: { type: 'file_upload', file_upload: { id: up.id } } });
+        }
+        const id = notionId(i.page_id);
+        const r = await notion<{ results: Block[] }>(ctx, `/blocks/${id}/children`, { children }, 'PATCH');
+        return {
+          page_id: id,
+          files: r.results.map((b, n) => ({ name: i.files[n]?.name, file: fileRef(ctx, b.id) })),
+          note: 'Added. notion_write DELETE /blocks/<id> removes one; its id is the last part of `file`.',
         };
       },
     }),

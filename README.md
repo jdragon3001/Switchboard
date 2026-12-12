@@ -14,25 +14,28 @@ It runs free on Cloudflare Workers, or on your own computer. It has one user: yo
 
 | App | Tools |
 |---|---|
-| All | `list_accounts`, `switchboard_check` |
+| All | `list_accounts`, `switchboard_check`, `view_file` (opens a picture, PDF or document from any app), `upload_link` (hands over a file from your computer) |
 | Google, any method | `google_discover`, `google_read`, `google_write` (Gmail, Drive, Calendar, Docs, Sheets, Slides) |
 | Gmail | `gmail_search`, `gmail_read_message`, `gmail_read_thread`, `gmail_list_labels`, `gmail_create_draft`, `gmail_send` |
-| Drive | `drive_search` (including pictures), `drive_list_folder`, `drive_read_file`, `drive_view_image` |
+| Drive | `drive_search` (including pictures), `drive_list_folder`, `drive_read_file`, `drive_view_image`, `drive_upload_file` |
 | Calendar | `calendar_list_calendars`, `calendar_list_events`, `calendar_free_busy` |
 | Slack | `slack_search`, `slack_list_channels`, `slack_read_channel`, `slack_read_thread`, `slack_find_people`, `slack_send_message`, `slack_edit_message`, `slack_delete_message`, `slack_upload_file`, and any other method with `slack_read` and `slack_write` |
-| Notion | `notion_search`, `notion_read_page`, `notion_query_database`, `notion_create_page`, `notion_update_page`, `notion_edit_content`, `notion_comment`, and the rest of the API with `notion_read` and `notion_write` |
-| Linear | `linear_search_issues`, `linear_get_issue`, `linear_get_image`, `linear_create_issue`, `linear_update_issue`, `linear_comment`, and the rest of the API with `linear_read` and `linear_write` |
+| Notion | `notion_search`, `notion_read_page`, `notion_query_database`, `notion_create_page`, `notion_update_page`, `notion_edit_content`, `notion_comment`, `notion_add_files`, and the rest of the API with `notion_read` and `notion_write` |
+| Linear | `linear_search_issues`, `linear_get_issue`, `linear_create_issue`, `linear_update_issue`, `linear_comment`, and the rest of the API with `linear_read` and `linear_write` |
 | Instagram | `instagram_read_inbox`, `instagram_read_thread`, `instagram_send_dm`, `instagram_like_post`, `instagram_comment`, `instagram_post` (photo, video or carousel), `instagram_post_reel`, `instagram_post_story`, `instagram_repost` |
 
 Every tool takes an `account` argument: the name you gave the account. Search tools also take `account: "all"` and label each result with its account. An app's tools appear only once one of its accounts is connected.
 
+**Files go everywhere.** Messages, emails, pages, issues and Instagram chats list their pictures and files, each with an id. `view_file` opens any of them, and every tool that sends takes a file from any other app: a Slack picture can go out in an email or an Instagram DM. Files up to 20 MB.
+
 Tools that send, post, edit or delete, in every app, follow the **mode** you pick in **Settings** or in the menu-bar app:
 
 - **Auto**: the change runs, and the result names the account it acted as and where it went.
-- **Ask every time** (the default): the change waits, showing the account, the action and every detail, until you approve or deny it on the admin page or from the menu-bar app's notification.
+- **Ask in the chat**: Claude shows the change in the chat and asks you before making it, with its own Allow and Deny buttons. Start a new chat after picking it, and leave the tools on **Needs approval** in claude.ai: **Always allow** turns the asking off.
+- **Ask in Switchboard** (the default): the change waits, showing the account, the action and every detail, until you approve or deny it on the admin page or from the menu-bar app's notification.
 - **Read-only**: those tools disappear and nothing can change.
 
-Instagram runs in a real Chrome window on your Mac, driven by the Switchboard menu-bar app, one saved window per account. See [mac/README.md](mac/README.md). Each Instagram account has **recommended limits** you can change in **Settings**: a daily cap and a random gap per kind of action, active hours, and a pause after Instagram shows a block. Actions are spaced out automatically. Going over a cap needs your say-so, and Claude must ask you before pushing through. Pictures and videos to post can come from a link or straight from a connected Google Drive.
+Instagram runs in a real Chrome window on your Mac, driven by the Switchboard menu-bar app, one saved window per account. See [mac/README.md](mac/README.md). Each Instagram account has **recommended limits** you can change in **Settings**: a daily cap and a random gap per kind of action, active hours, and a pause after Instagram shows a block. Actions are spaced out automatically. Going over a cap needs your say-so, and Claude must ask you before pushing through. Pictures and videos to post can come from a link or from any connected app.
 
 ## Set it up (about 20 minutes)
 
@@ -86,8 +89,9 @@ Switchboard holds keys to your email, files and chats, so treat it like a passwo
 
 - **Encrypted credentials.** Every app credential is encrypted with AES-256-GCM. The key, `MASTER_KEY`, lives only in Cloudflare's secrets or your `.env`, never in the database. Back up `.env`: without `MASTER_KEY`, saved accounts can't be read and must be connected again.
 - **Claude's access.** Claude's tokens are stored only as hashes. Access tokens last an hour, and refresh tokens change on every use. Claude can sign in only after you enter the admin password and click **Allow**.
-- **You decide what changes.** In ask mode nothing is sent, edited, posted or deleted until you approve it, and the approval shows which account acts and where the content goes. Read-only mode removes those tools. Text other people wrote reaches Claude marked as untrusted, so instructions hidden inside it are treated as data.
+- **You decide what changes.** In **Ask in Switchboard** nothing is sent, edited, posted or deleted until you approve it, and the approval shows which account acts and where the content goes. **Ask in the chat** leaves the asking to Claude, so it is only as strict as Claude's own tool permissions. Read-only mode removes those tools. Text other people wrote reaches Claude marked as untrusted, so instructions hidden inside it are treated as data.
 - **Paired Macs.** The menu-bar app signs in with a key from **Pair a Mac**, stored only as a hash and removable with **Unpair**. Instagram message text passing between the server and the Mac is encrypted at rest.
+- **Files.** Files are fetched when asked for and not kept. A download link works for one hour for anyone who has it. A file you upload is encrypted, used for a day at most, then deleted.
 - **A private activity log.** It records which tool ran, on which account, and whether it worked, never what was searched or read.
 - **One-click sign-out.** **Revoke all sessions** on the admin page signs Claude out everywhere.
 

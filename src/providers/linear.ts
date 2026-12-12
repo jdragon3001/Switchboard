@@ -1,6 +1,17 @@
 import { z } from 'zod';
+import { fileLines, loadFiles, opened } from '../files.ts';
 import { truncate, untrusted } from '../text.ts';
-import { type CallCtx, ImageResult, inFull, type Provider, ToolError, tool } from './kit.ts';
+import {
+  type CallCtx,
+  type FileArg,
+  fileRef,
+  filesArg,
+  inFull,
+  type Provider,
+  type StoredFile,
+  ToolError,
+  tool,
+} from './kit.ts';
 
 async function gql<T>(ctx: CallCtx, query: string, variables: Record<string, unknown> = {}): Promise<T> {
   let r: { data?: T; errors?: { message: string; extensions?: { type?: string; code?: string } }[] };
@@ -41,9 +52,63 @@ async function gql<T>(ctx: CallCtx, query: string, variables: Record<string, unk
   return r.data as T;
 }
 
-const MAX_IMAGE_BYTES = 2_000_000;
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const UPLOADS = 'https://uploads.linear.app/';
 const UPLOAD_LINK = /https:\/\/uploads\.linear\.app\/[^\s)"'<>\]]+/g;
+
+async function openUpload(ctx: CallCtx, path: string): Promise<StoredFile> {
+  const u = URL.parse(`${UPLOADS}${path}`);
+  // The key goes only to Linear's own file host.
+  if (!u?.href.startsWith(UPLOADS)) throw new ToolError('invalid_input', 'That is not a file in Linear.');
+  const res = await ctx
+    .api<Response>(u.href, {
+      as: 'response',
+      auth: (key) => ({ Authorization: key }),
+      reauthOn401: false,
+    })
+    .catch((e: unknown) => {
+      if (e instanceof ToolError && /HTTP 40[13]/.test(e.message))
+        throw new ToolError(
+          'invalid_input',
+          'Linear would not return that file with this account. Is the issue in another workspace?',
+        );
+      throw e;
+    });
+  return opened(res, u.href, 'linear-file');
+}
+
+/** Puts files in Linear's storage and returns the Markdown that shows them. */
+async function uploaded(ctx: CallCtx, files: FileArg[] = []): Promise<string> {
+  const out: string[] = [];
+  for (const f of await loadFiles(ctx.env, files)) {
+    const d = await gql<{
+      fileUpload: {
+        uploadFile: { uploadUrl: string; assetUrl: string; headers: { key: string; value: string }[] };
+      };
+    }>(
+      ctx,
+      `mutation($type: String!, $name: String!, $size: Int!) { fileUpload(contentType: $type, filename: $name, size: $size) {
+        uploadFile { uploadUrl assetUrl headers { key value } } } }`,
+      { type: f.type, name: f.name, size: f.bytes.length },
+    );
+    const to = d.fileUpload.uploadFile;
+    await ctx.api(to.uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': f.type,
+        'Cache-Control': 'public, max-age=31536000',
+        ...Object.fromEntries(to.headers.map((h) => [h.key, h.value])),
+      },
+      body: f.bytes,
+      // The address carries its own permission, and it is not Linear's, so it gets no key.
+      auth: () => ({}),
+      as: 'text',
+      reauthOn401: false,
+    });
+    const name = f.name.replace(/[[\]\\]/g, '_');
+    out.push(`${f.type.startsWith('image/') ? '!' : ''}[${name}](${to.assetUrl})`);
+  }
+  return out.join('\n\n');
+}
 
 const ISSUE_FIELDS = `id identifier title url priorityLabel updatedAt
   state { name type } team { key name } assignee { name email }`;
@@ -243,6 +308,7 @@ export const linearProvider: Provider = {
       displayName: `${d.organization.name} (${d.viewer.name})`,
     };
   },
+  file: openUpload,
   tools: [
     tool({
       name: 'linear_search_issues',
@@ -301,7 +367,7 @@ export const linearProvider: Provider = {
     tool({
       name: 'linear_get_issue',
       description:
-        'Reads one Linear issue with its description, comments, labels and links. Takes an identifier such as ENG-123.',
+        'Reads one Linear issue with its description, comments, labels and links. Takes an identifier such as ENG-123. `uploads` lists its pictures and files with a `file` id: view_file shows them.',
       kind: 'read',
       input: z.object({
         issue: z.string().min(1).describe('Identifier such as ENG-123, or the issue id.'),
@@ -348,59 +414,12 @@ export const linearProvider: Provider = {
                 .join('\n')
                 .match(UPLOAD_LINK),
             ),
-          ],
+          ].map((u) => ({ url: u, file: fileRef(ctx, u.slice(UPLOADS.length)) })),
           description: untrusted(truncate(x.description ?? '', i.max_chars)),
           comments: comments ? untrusted(truncate(comments, i.max_chars)) : undefined,
         };
       },
     }),
-    tool({
-      name: 'linear_get_image',
-      description:
-        'Shows you an image from a Linear issue: pass a link from the `uploads` list of linear_get_issue. PNG, JPEG, GIF or WebP, up to 2 MB.',
-      kind: 'read',
-      input: z.object({
-        url: z.string().describe('An https://uploads.linear.app/... link.'),
-      }),
-      async run(ctx, i) {
-        const u = URL.parse(i.url);
-        // The key goes only to Linear's own file host.
-        if (u?.protocol !== 'https:' || u.hostname !== 'uploads.linear.app')
-          throw new ToolError('invalid_input', 'Only https://uploads.linear.app links can be fetched.');
-        const res = await ctx
-          .api<Response>(u.href, {
-            as: 'response',
-            auth: (key) => ({ Authorization: key }),
-            reauthOn401: false,
-          })
-          .catch((e: unknown) => {
-            if (e instanceof ToolError && /HTTP 40[13]/.test(e.message))
-              throw new ToolError(
-                'invalid_input',
-                'Linear would not return that file with this account. Is the issue in another workspace?',
-              );
-            throw e;
-          });
-        const type = (res.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
-        const tooBig = () =>
-          new ToolError('not_supported', `The image is over 2 MB. Open it in Linear instead: ${u.href}`);
-        if (!IMAGE_TYPES.has(type)) {
-          await res.body?.cancel();
-          throw new ToolError(
-            'not_supported',
-            `That file is ${type || 'not an image'}. Open it in Linear: ${u.href}`,
-          );
-        }
-        if (Number(res.headers.get('content-length') ?? 0) > MAX_IMAGE_BYTES) {
-          await res.body?.cancel();
-          throw tooBig();
-        }
-        const bytes = new Uint8Array(await res.arrayBuffer());
-        if (bytes.length > MAX_IMAGE_BYTES) throw tooBig();
-        return new ImageResult(bytes, type, { url: u.href, type, bytes: bytes.length });
-      },
-    }),
-
     tool({
       name: 'linear_create_issue',
       description: 'Creates a Linear issue in a team. States, people, labels and projects go by name.',
@@ -409,6 +428,7 @@ export const linearProvider: Provider = {
         team: z.string().min(1).describe('Team key or name, e.g. ENG.'),
         title: z.string().min(1).max(500),
         ...issueFields,
+        files: filesArg.optional().describe('Pictures or files to show under the description.'),
       }),
       async preview(ctx, i) {
         const team = await oneTeam(ctx, i.team);
@@ -416,12 +436,18 @@ export const linearProvider: Provider = {
         return {
           action: 'Create a Linear issue',
           summary: `"${i.title}" in ${team.name} (${team.key}), as ${actingAs(ctx)}`,
-          details: `Team: ${team.name} (${team.key})\n${fieldLines(meant)}`,
+          details: `Team: ${team.name} (${team.key})\n${fieldLines(meant)}${i.files ? `\n\n${await fileLines(ctx.env, i.files)}` : ''}`,
         };
       },
       async run(ctx, i) {
         const team = await oneTeam(ctx, i.team);
-        const input = { teamId: team.id, ...(await issueInput(ctx, team, i)).input };
+        const { input: fields } = await issueInput(ctx, team, i);
+        const files = await uploaded(ctx, i.files);
+        const input = {
+          teamId: team.id,
+          ...fields,
+          ...(files ? { description: [i.description, files].filter(Boolean).join('\n\n') } : {}),
+        };
         const d = await gql<{ issueCreate: { issue: IssueBrief } }>(
           ctx,
           `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { ${ISSUE_FIELDS} } } }`,
@@ -471,21 +497,23 @@ export const linearProvider: Provider = {
       input: z.object({
         issue: z.string().min(1).describe('Identifier such as ENG-123.'),
         body: z.string().min(1).max(50_000).describe('Markdown.'),
+        files: filesArg.optional().describe('Pictures or files to show under the comment.'),
       }),
       async preview(ctx, i) {
         const x = await oneIssue(ctx, i.issue);
         return {
           action: 'Comment on a Linear issue',
           summary: `On ${x.identifier} "${x.title}", as ${actingAs(ctx)}`,
-          details: `Issue: ${x.identifier} ${x.title}\n\n${i.body}`,
+          details: `Issue: ${x.identifier} ${x.title}\n\n${i.body}${i.files ? `\n\n${await fileLines(ctx.env, i.files)}` : ''}`,
         };
       },
       async run(ctx, i) {
         const x = await oneIssue(ctx, i.issue);
+        const body = [i.body, await uploaded(ctx, i.files)].filter(Boolean).join('\n\n');
         const d = await gql<{ commentCreate: { comment: { id: string; url: string } } }>(
           ctx,
           'mutation($input: CommentCreateInput!) { commentCreate(input: $input) { comment { id url } } }',
-          { input: { issueId: x.id, body: i.body } },
+          { input: { issueId: x.id, body } },
         );
         return {
           issue: x.identifier,

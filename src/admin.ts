@@ -43,7 +43,14 @@ const configured = (env: Env, p: Provider) =>
 
 const MODE_TEXT: Record<repo.Mode, [string, string]> = {
   auto: ['Auto', 'Claude makes changes straight away. Each result names the account and where it went.'],
-  ask: ['Ask every time', 'Each change waits until you approve it here or in the menu-bar app.'],
+  chat: [
+    'Ask in the chat',
+    'Claude shows you each change in the chat and asks before making it. Start a new chat after picking this. In claude.ai, keep the tools that change things on "Needs approval": Claude does the asking there, and "Always allow" turns it off.',
+  ],
+  ask: [
+    'Ask in Switchboard',
+    'Each change waits until you approve it here or in the menu-bar app. This also works when nobody is watching the chat.',
+  ],
   read_only: [
     'Read-only',
     'Claude can search and read, and changes nothing. Opening an Instagram chat still shows the other person "Seen".',

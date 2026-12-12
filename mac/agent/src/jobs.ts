@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Unauthorized, type Api, type Job, type JobOutcome } from './api.ts';
-import { Blocked, NeedsLogin, NotSupported, type Driver, type Folder } from './driver.ts';
+import { Blocked, NeedsLogin, NotSupported, type Driver, type Folder, type Message } from './driver.ts';
 
 // The Worker calls a job lost after 40 minutes; deleting many stories is the slowest one.
 const JOB_TIMEOUT_MS = 20 * 60_000;
@@ -161,6 +161,22 @@ export function createRunner(o: RunnerOptions) {
     }
   }
 
+  // Pictures go to the Worker, which shows them to Claude; the result holds only their file ids.
+  async function withFiles(messages: Message[]) {
+    let n = 0;
+    const out = [];
+    for (const { media, ...m } of messages) {
+      const items = [];
+      for (const { data, ...item } of media ?? []) {
+        const name = `instagram-${++n}.${(data?.type.split('/')[1] ?? '').replace('jpeg', 'jpg')}`;
+        const file = data && (await o.api.saveFile(name, data.type, data.bytes).catch(() => undefined));
+        items.push(file ? { ...item, file } : item);
+      }
+      out.push(items.length ? { ...m, media: items } : m);
+    }
+    return out;
+  }
+
   async function execute(job: Job): Promise<JobOutcome> {
     const id = job.account_id;
     const args = job.args ?? {};
@@ -173,15 +189,15 @@ export function createRunner(o: RunnerOptions) {
         case 'read_thread': {
           const username = asString(args.username);
           if (!username) throw new BadArgs('username is required');
-          return { ok: true, result: { messages: await o.driver.readThread(id, handle(username), asLimit(args.limit, 30)) } };
+          return { ok: true, result: { messages: await withFiles(await o.driver.readThread(id, handle(username), asLimit(args.limit, 30))) } };
         }
         case 'send_dm': {
           const username = asString(args.username);
           const text = asString(args.text);
-          if (!username || !text) throw new BadArgs('username and text are required');
-          const imageUrl = asString(args.image_url);
-          const note = imageUrl
-            ? await withMedia([{ url: imageUrl, kind: 'image' }], (p) => o.driver.sendDm(id, handle(username), text, p[0]))
+          const media = args.media === undefined ? [] : mediaList(args.media, 1, 'send_dm');
+          if (!username || (!text && !media.length)) throw new BadArgs('send_dm: username, and text or media, are required');
+          const note = media.length
+            ? await withMedia(media, (p) => o.driver.sendDm(id, handle(username), text, p[0]))
             : await o.driver.sendDm(id, handle(username), text);
           return { ok: true, result: note ? { sent: true, note } : { sent: true } };
         }

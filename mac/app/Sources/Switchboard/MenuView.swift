@@ -43,11 +43,12 @@ struct MenuView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Writes").font(.caption).foregroundStyle(.secondary)
             Picker("Mode", selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
+                Text("Ask in the chat").tag("chat")
+                Text("Ask in Switchboard").tag("ask")
                 Text("Auto").tag("auto")
-                Text("Ask every time").tag("ask")
                 Text("Read-only").tag("read_only")
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .labelsHidden()
         }
     }

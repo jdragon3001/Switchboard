@@ -1,8 +1,8 @@
 import { type Provider, ToolError } from '../kit.ts';
 import { apiTools } from './api.ts';
 import { calendarTools } from './calendar.ts';
-import { driveTools } from './drive.ts';
-import { gmailTools } from './gmail.ts';
+import { driveTools, openDriveFile } from './drive.ts';
+import { gmailTools, openAttachment } from './gmail.ts';
 
 /** Full access, so google_write can do anything the owner can. The mode decides whether it may. */
 export const GOOGLE_API_SCOPES = [
@@ -43,6 +43,11 @@ export const google: Provider = {
       'https://openidconnect.googleapis.com/v1/userinfo',
     );
     return { externalId: me.sub, displayName: me.email ?? me.name ?? me.sub };
+  },
+  file(ctx, id) {
+    const at = id.indexOf('/');
+    const rest = id.slice(at + 1);
+    return id.startsWith('gmail/') ? openAttachment(ctx, rest) : openDriveFile(ctx, rest);
   },
   tools: [...gmailTools, ...driveTools, ...calendarTools, ...apiTools],
 };

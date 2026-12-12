@@ -206,4 +206,4 @@ Instagram has no official way to read or send a personal account's messages, so 
 3. Click **Connect**. Switchboard's sign-in page opens: enter your admin password, then click **Allow**.
 4. In a new chat, ask: "List my Switchboard accounts."
 
-The connector also appears in Claude Desktop and the mobile apps. Claude Code signs in through the same page. Each tool starts as **Needs approval**; change that on the connector's page in claude.ai.
+The connector also appears in Claude Desktop and the mobile apps. Claude Code signs in through the same page. Each tool starts as **Needs approval**, so Claude asks in the chat before using it. On the connector's page in claude.ai, set the tools that only read to **Always allow**, and leave the ones that change things.

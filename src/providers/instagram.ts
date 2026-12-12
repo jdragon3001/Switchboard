@@ -5,9 +5,9 @@ import { z } from 'zod';
 import type { Env } from '../config.ts';
 import { randomToken } from '../crypto.ts';
 import * as repo from '../db.ts';
+import { findFile } from '../files.ts';
 import { untrusted } from '../text.ts';
-import { google } from './google/index.ts';
-import { CallCtx, type Preview, type Provider, type ToolDef, ToolError, tool } from './kit.ts';
+import { type CallCtx, type Preview, type Provider, type ToolDef, ToolError, tool } from './kit.ts';
 import { localTime, plan, timezone } from './limits.ts';
 
 const POLL_MS = 2500;
@@ -47,24 +47,20 @@ const httpsUrl = z.url({ protocol: /^https$/, error: 'a link that starts with ht
 const mediaItem = z
   .object({
     url: httpsUrl.optional().describe('A public https link to the picture or video.'),
-    drive_account: z
+    file: z
       .string()
       .optional()
-      .describe('The Google account (its Switchboard name) holding the file.'),
-    drive_file_id: z.string().optional().describe('The Drive file id, from drive_search.'),
+      .describe('Or a file id from any tool here (Drive, Slack, Gmail, …) or from upload_link.'),
     kind: z.enum(['image', 'video']).optional().describe('Worked out from the file when left out.'),
   })
-  .refine(
-    (m) => !!m.url !== !!(m.drive_account && m.drive_file_id),
-    'give either url, or drive_account and drive_file_id',
-  );
+  .refine((m) => !m.url !== !m.file, 'give either url or file');
 type MediaIn = z.infer<typeof mediaItem>;
 type Media = { url: string; kind: 'image' | 'video'; name: string };
 
 const kindOf = (name: string): 'image' | 'video' =>
   /\.(mp4|mov|m4v|webm)(\?|$)/i.test(name) ? 'video' : 'image';
 
-/** Resolves each item to a URL the Mac can download. Drive files get a one-job link through this server. */
+/** Resolves each item to a URL the Mac can download. Files in an app get a one-job link through this server. */
 async function resolveMedia(ctx: CallCtx, items: MediaIn[], jobId?: string): Promise<Media[]> {
   const out: Media[] = [];
   for (const m of items) {
@@ -72,29 +68,19 @@ async function resolveMedia(ctx: CallCtx, items: MediaIn[], jobId?: string): Pro
       out.push({ url: m.url, kind: m.kind ?? kindOf(new URL(m.url).pathname), name: m.url });
       continue;
     }
-    const g = await repo.findAccount(ctx.env.db, 'google', m.drive_account ?? '');
-    if (!g) throw new ToolError('account_not_found', `No Google account is named "${m.drive_account}".`);
-    const gctx = new CallCtx(ctx.env, google, g);
-    const f = await gctx.api<{ name: string; mimeType: string; size?: string }>(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(m.drive_file_id ?? '')}?fields=name,mimeType,size&supportsAllDrives=true`,
-    );
+    const { file: f, where } = await findFile(ctx.env, m.file ?? '');
+    f.close?.();
     const kind =
-      m.kind ??
-      (f.mimeType.startsWith('video/') ? 'video' : f.mimeType.startsWith('image/') ? 'image' : undefined);
-    if (!kind) throw new ToolError('invalid_input', `${f.name} is ${f.mimeType}, not a picture or video.`);
-    if (Number(f.size ?? 0) > 100_000_000) throw new ToolError('invalid_input', `${f.name} is over 100 MB.`);
+      m.kind ?? (f.type.startsWith('video/') ? 'video' : f.type.startsWith('image/') ? 'image' : undefined);
+    if (!kind) throw new ToolError('invalid_input', `${f.name} is ${f.type}, not a picture or video.`);
+    if ((f.size ?? 0) > 100_000_000) throw new ToolError('invalid_input', `${f.name} is over 100 MB.`);
     let url = '';
     if (jobId) {
       const id = `md_${randomToken(16)}`;
-      await repo.saveMedia(ctx.env.db, {
-        id,
-        job_id: jobId,
-        account_id: g.id,
-        file_id: m.drive_file_id ?? '',
-      });
+      await repo.saveMedia(ctx.env.db, { id, job_id: jobId, file: m.file ?? '' });
       url = `${ctx.env.config.PUBLIC_URL}/agent/media/${id}`;
     }
-    out.push({ url, kind, name: `${f.name} (Drive, ${g.label})` });
+    out.push({ url, kind, name: `${f.name} (${where})` });
   }
   return out;
 }
@@ -300,7 +286,7 @@ export const instagramProvider: Provider = {
     tool({
       name: 'instagram_read_thread',
       description:
-        'Reads the latest messages in the Direct thread with one person. This opens the chat, so the person sees "Seen" (except for a request not accepted yet). When a preview is enough, use instagram_read_inbox, which shows nobody anything.',
+        'Reads the latest messages in the Direct thread with one person, with the pictures and videos in it: view_file shows one by its `file` id for a day. This opens the chat, so the person sees "Seen" (except for a request not accepted yet). When a preview is enough, use instagram_read_inbox, which shows nobody anything.',
       kind: 'read',
       input: z.object({ username: handle, limit: z.number().int().min(1).max(100).default(30) }),
       run: (ctx, i) => runJob(ctx, 'read_thread', i),
@@ -308,24 +294,33 @@ export const instagramProvider: Provider = {
     tool({
       name: 'instagram_send_dm',
       description:
-        'Sends a Direct message, optionally with one picture (a public https link to a PNG or JPEG). Instagram refuses pictures until the person has accepted the chat; the result then says only the text went out. Sends are spaced out to protect the account, so one may be queued for later.',
+        'Sends a Direct message, with one picture or video, or only that. Instagram refuses pictures until the person has accepted the chat; the result then says only the text went out. Sends are spaced out to protect the account, so one may be queued for later.',
       kind: 'write',
       input: z.object({
         username: handle,
-        text: z.string().min(1).max(2000),
-        image_url: httpsUrl.optional(),
+        text: z.string().min(1).max(2000).optional(),
+        media: mediaItem.optional().describe('A picture (PNG or JPEG) or a video to send.'),
         override_limits: override,
       }),
-      preview: (ctx, i) =>
+      preview: async (ctx, i) =>
         describe(
           ctx,
           'send_dm',
           'Send an Instagram DM',
           `To @${i.username}`,
-          [`To: @${i.username}`, ...(i.image_url ? [`Picture: ${i.image_url}`] : []), '', i.text, ''],
+          [
+            `To: @${i.username}`,
+            ...(i.media ? await mediaLines(ctx, [i.media]) : []),
+            '',
+            i.text ?? '(no text)',
+            '',
+          ],
           i.override_limits,
         ),
-      run: (ctx, { override_limits, ...i }) => runJob(ctx, 'send_dm', i, { override: override_limits }),
+      run: (ctx, { override_limits, media, ...i }) => {
+        if (!i.text && !media) throw new ToolError('invalid_input', 'give text, media or both');
+        return runJob(ctx, 'send_dm', i, { override: override_limits, media: media && [media] });
+      },
     }),
     tool({
       name: 'instagram_like_post',
@@ -355,7 +350,7 @@ export const instagramProvider: Provider = {
     tool({
       name: 'instagram_post',
       description:
-        'Publishes a feed post: one picture or video, or a carousel of up to 10, with an optional caption. Media come from a public https link or a Google Drive file of a connected Google account.',
+        'Publishes a feed post: one picture or video, or a carousel of up to 10, with an optional caption. Media come from a public https link or a file in any connected app.',
       kind: 'write',
       input: publishInput(10),
       preview: async (ctx, i) =>

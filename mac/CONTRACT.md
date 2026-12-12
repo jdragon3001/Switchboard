@@ -14,7 +14,7 @@ macOS Keychain (service `Switchboard`, accounts `token` and `base_url`).
 ### `GET /agent/state`
 ```json
 {
-  "mode": "auto" | "ask" | "read_only",
+  "mode": "auto" | "chat" | "ask" | "read_only",
   "admin_url": "https://…/admin",
   "accounts": [
     { "id": "abc", "app": "Google", "provider": "google", "label": "Foundry", "name": "jack@…", "status": "active" },
@@ -30,7 +30,7 @@ macOS Keychain (service `Switchboard`, accounts `token` and `base_url`).
 ```
 `approvals` lists only pending ones.
 
-### `POST /agent/mode` body `{"mode":"auto"|"ask"|"read_only"}` → `{"mode":…}`
+### `POST /agent/mode` body `{"mode":"auto"|"chat"|"ask"|"read_only"}` → `{"mode":…}`
 
 ### `POST /agent/session` → `{"ok":true}` with the admin session cookie (`sb_session`, 12 hours)
 The app puts the cookie in its own window, so the owner sees the whole admin site there without a password. Links to other
@@ -54,9 +54,11 @@ actions out itself (see Limits), so the Mac runs every job it gets straight away
 - `read_inbox` `{ "folder"?: "inbox" | "requests" | "hidden_requests", "limit"?: number }` → result
   `{ "threads": [{ "name": "display name", "username"?: "…", "preview": "…", "unread": true }] }` (never opens a thread,
   which would mark it read; no username for a group chat, or when two people share a display name and preview)
-- `read_thread` `{ "username": "…", "limit"?: number }` → `{ "messages": [{ "from": "me"|"them", "text": "…" }] }`
-  (opens the chat, so the person sees "Seen" unless it is a request not accepted yet)
-- `send_dm` `{ "username": "…", "text": "…", "image_url"?: "https://…" }` → `{ "sent": true, "note"?: "…" }`
+- `read_thread` `{ "username": "…", "limit"?: number }` → `{ "messages": [{ "from": "me"|"them", "text": "…", "media"?: [{ "kind": "image"|"video"|"post"|"other", "file"?: "upload:…", "link"?: "…" }] }] }`
+  (opens the chat, so the person sees "Seen" unless it is a request not accepted yet). The Mac sends the newest 10
+  pictures and videos to `/agent/files` and puts the ids it gets back in `file`; `link` is a shared post; `other` is
+  something that is neither, such as a voice message.
+- `send_dm` `{ "username": "…", "text"?: "…", "media"?: [Media] (one) }` (text, media or both) → `{ "sent": true, "note"?: "…" }`
 - `like_post` `{ "url": "https://www.instagram.com/p/…" }` → `{ "liked": true }`
 - `comment` `{ "url": "https://www.instagram.com/p/… or /reel/…", "text": "…" }` → `{ "commented": true }`
 - `post` `{ "media": [Media, … up to 10], "caption"?: "…" }` → `{ "posted": true, "url"?: "https://www.instagram.com/p/…" }`
@@ -80,7 +82,7 @@ anything when the target is missing or ambiguous:
 
 `Media` is `{ "url": "https://…", "kind": "image" | "video" }`. When the URL starts with the Worker's base URL
 (`…/agent/media/<id>`), the Mac must send its device bearer token to download it (the Worker streams the file from
-the owner's Google Drive). Other https URLs are downloaded without credentials. The Mac downloads every Media item
+the connected app that holds it). Other https URLs are downloaded without credentials. The Mac downloads every Media item
 to a temp file before acting and deletes it after. Max 100 MB per item.
 
 ### `POST /agent/jobs/:id` body `{"ok":true,"result":{…}}` or `{"ok":false,"error":"short message","code"?:"blocked"|"needs_login"|"not_supported"}` → `{"ok":true}`
@@ -97,6 +99,9 @@ randomised gap between actions of the same kind, active hours, and a pause after
 (holds it back from `/agent/jobs`) to respect the gap and active hours, and refuses an action over the daily cap or
 during a pause unless the owner chose to push through. The Mac no longer refuses jobs for pacing; it keeps block
 detection and reports `blocked`.
+
+### `POST /agent/files?name=<file name>` with the file's bytes as the body and its type as `Content-Type` → `{"file":"upload:…"}`
+Keeps a picture or video from a chat for a day, encrypted, up to 20 MB.
 
 ### `POST /agent/instagram/:account_id/status` body `{"status":"active"|"needs_login"}` → `{"ok":true}`
 The Mac reports this after the owner finishes signing in (session cookie present) or when it finds the session gone.

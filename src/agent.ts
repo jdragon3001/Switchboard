@@ -3,12 +3,12 @@
 import type { Context, Hono } from 'hono';
 import type { AppEnv } from './app.ts';
 import type { Env } from './config.ts';
-import { sha256 } from './crypto.ts';
+import { randomToken, sha256 } from './crypto.ts';
 import * as repo from './db.ts';
+import { fileType, findFile, MAX_FILE_BYTES } from './files.ts';
 import { runApproved } from './mcp.ts';
-import { google } from './providers/google/index.ts';
 import { providerById } from './providers/index.ts';
-import { CallCtx, ToolError } from './providers/kit.ts';
+import { ToolError } from './providers/kit.ts';
 import { markBlocked } from './providers/limits.ts';
 import { startSession } from './session.ts';
 
@@ -90,7 +90,8 @@ export function agentRoutes(app: Hono<AppEnv>): void {
 
   app.post('/agent/mode', async (c) => {
     const mode = (await body(c)).mode as repo.Mode;
-    if (!repo.MODES.includes(mode)) return c.json({ error: 'mode must be auto, ask or read_only' }, 400);
+    if (!repo.MODES.includes(mode))
+      return c.json({ error: 'mode must be auto, chat, ask or read_only' }, 400);
     await repo.setMode(c.var.env.db, mode);
     return c.json({ mode });
   });
@@ -149,23 +150,31 @@ export function agentRoutes(app: Hono<AppEnv>): void {
     return c.json({ ok: true });
   });
 
-  // Streams a Drive file a waiting job needs, using the Google account that holds it.
+  // Streams a file a waiting job needs, from the app that holds it.
   app.get('/agent/media/:id', async (c) => {
     const env = c.var.env;
     const m = await repo.activeMedia(env.db, c.req.param('id'));
-    const a = m && (await repo.getAccount(env.db, m.account_id));
-    if (!m || !a) return c.json({ error: 'not found' }, 404);
+    if (!m) return c.json({ error: 'not found' }, 404);
     try {
-      const res = await new CallCtx(env, google, a).api<Response>(
-        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(m.file_id)}?alt=media&supportsAllDrives=true`,
-        { as: 'response' },
-      );
-      return new Response(res.body, {
-        headers: { 'Content-Type': res.headers.get('Content-Type') ?? 'application/octet-stream' },
-      });
+      const { file } = await findFile(env, m.file);
+      return new Response((await file.open()).body, { headers: { 'Content-Type': file.type } });
     } catch (e) {
       return c.json({ error: e instanceof ToolError ? e.message : 'download failed' }, 502);
     }
+  });
+
+  // Keeps a picture the Mac read from a chat for a day, so Claude can look at it.
+  app.post('/agent/files', async (c) => {
+    const env = c.var.env;
+    const length = Number(c.req.header('Content-Length') ?? 0);
+    if (!length || length > MAX_FILE_BYTES) return c.json({ error: 'too large or empty' }, 413);
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (!bytes.length || bytes.length > MAX_FILE_BYTES) return c.json({ error: 'too large or empty' }, 413);
+    const id = randomToken(16);
+    const name = (c.req.query('name') ?? 'file').slice(0, 200);
+    const type = fileType(name, c.req.header('Content-Type'));
+    await repo.saveUpload(env.db, env.keys, { id, name, type, bytes });
+    return c.json({ file: `upload:${id}` });
   });
 
   app.post('/agent/instagram/:id/status', async (c) => {

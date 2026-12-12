@@ -81,7 +81,8 @@ const theirPost = page(`<main><svg aria-label="More options" id="more" width="20
 // message searches by username.
 const row = (name: string, preview: string, weight: number) =>
   `<div role="button" style="width:399px;height:72px"><img width="40" height="40"><span style="display:block">${name}</span><span style="display:block;font-weight:${weight}">${preview}</span></div>`;
-const inbox = page(`<main><div role="navigation" aria-label="Thread list"><div role="button" style="width:145px;height:30px">igtestuser</div>
+const inbox = page(`<div role="dialog" id="noti" style="position:fixed;inset:0;background:#fff">Turn on Notifications <div role="button">Turn On</div><div role="button" onclick="document.getElementById('noti').remove()">Not Now</div></div>
+<main><div role="navigation" aria-label="Thread list"><div role="button" style="width:145px;height:30px">igtestuser</div>
 <div role="button" style="width:96px;height:140px"><img width="40" height="40">What's new...<br>Your note</div>
 ${row('Jack Wilber', 'hey', 700)}${row('Dana Smith', 'hello there', 400)}${row('Sam', 'one', 400)}${row('Sam', 'two', 400)}${row('The Group', 'hi all', 400)}</div>
 <svg aria-label="New message" id="new" width="20" height="20"><rect width="20" height="20"/></svg></main>
@@ -109,7 +110,13 @@ const LONG = 'a long message from them that reaches well past the middle of the 
 const thread = (n: string) => {
   const user = { 1: 'jackw', 2: 'dana', 3: 'jackw.fan', 4: 'stranger' }[n] ?? '';
   const waiting = n === '4' && st.request === 'waiting';
-  const msgs = n === '1' ? st.dm1 : [{ from: 'them', text: LONG }, { from: 'me', text: 'ok' }];
+  const msgs = n === '1' ? st.dm1 : n === '4' ? [
+    { from: 'them', text: 'buy <img width="20" height="20">this' },
+    { from: 'them', text: '<img width="150" height="90" src="https://scontent.cdninstagram.com/cat.jpg">' },
+    { from: 'them', text: '<img width="150" height="90" src="https://evil.example/x.jpg">' },
+    { from: 'them', text: '<a href="https://www.instagram.com/p/abc/?x=1">a post</a>' },
+    { from: 'me', text: '<svg width="10" height="10"></svg>' },
+  ] : [{ from: 'them', text: LONG }, { from: 'me', text: 'ok' }];
   return page(`<main style="display:flex;width:1200px"><div style="width:400px">list</div><div role="group" style="width:800px">
 <a href="/${user}/" aria-label="Open the profile page of ${user}">${user}</a>
 ${msgs.map((m, i) => `<div class="line" data-i="${i}" style="display:flex;justify-content:${m.from === 'me' ? 'flex-end' : 'flex-start'}"><div role="article" aria-roledescription="message" style="width:${m.text === LONG ? 600 : 200}px"><div dir="auto">${m.text}</div></div>
@@ -124,7 +131,7 @@ let idx=-1;
 const add=(h,failed)=>{$('new').insertAdjacentHTML('beforeend','<div style="display:flex;justify-content:flex-end"><div role="article" aria-roledescription="message" style="width:200px">'+h+'</div></div>'+(failed?'<div>Failed to send</div>':''))};
 $('box').onkeydown=(e)=>{if(e.key!=='Enter'||e.shiftKey)return;e.preventDefault();const t=$('box').innerText;$('box').innerText='';if(t!=='vanish')add(t,t==='refuse me')};
 $('file').onchange=()=>{$('chip').innerHTML='<div role="button" aria-label="Remove attachment: x.jpg">x</div>'};
-$('send').onclick=()=>{$('chip').innerHTML='';add('<img width="50" height="50">',${n === '2'})};
+$('send').onclick=()=>{$('chip').innerHTML='';add('<img width="150" height="50">',${n === '2'})};
 document.querySelectorAll('.mo').forEach(el=>el.onclick=()=>{idx=Number(el.closest('.line').dataset.i);$('menu').style.display='block'});
 $('uns').onclick=()=>{$('menu').style.display='none';$('confirm').style.display='block'};
 $('cv').onclick=()=>{log({ev:'unsend',i:idx}).then(()=>location.reload())};`);
@@ -150,6 +157,10 @@ before(async () => {
     headless: true,
     onContext: async (ctx) => {
       await ctx.addCookies([{ name: 'sessionid', value: 'x', url: 'https://www.instagram.com' }]);
+      ctx.request.get = (async (url: string) => {
+        assert.equal(url, 'https://scontent.cdninstagram.com/cat.jpg');
+        return { ok: () => true, headers: () => ({ 'content-type': 'image/jpeg' }), body: async () => Buffer.from('CAT') };
+      }) as never;
       await ctx.route('https://www.instagram.com/**', async (route) => {
         const url = new URL(route.request().url());
         const html = (b: string) => route.fulfill({ status: 200, contentType: 'text/html', body: b });
@@ -261,7 +272,14 @@ test('message requests are listed and read; a reply is refused until the request
   assert.deepEqual(await driver.readInbox('acct', 10, 'requests'), [
     { name: 'A Stranger', username: 'stranger', preview: 'buy this', unread: true },
   ]);
-  assert.equal((await driver.readThread('acct', 'stranger', 10)).length, 2);
+  // Pictures come along from Instagram's own hosts only; a small one is an emoji, not a picture.
+  assert.deepEqual(await driver.readThread('acct', 'stranger', 10), [
+    { from: 'them', text: 'buy this' },
+    { from: 'them', text: '', media: [{ kind: 'image', data: { bytes: Buffer.from('CAT'), type: 'image/jpeg' } }] },
+    { from: 'them', text: '', media: [{ kind: 'image' }] },
+    { from: 'them', text: 'a post', media: [{ kind: 'post', link: 'https://www.instagram.com/p/abc/' }] },
+    { from: 'me', text: '', media: [{ kind: 'other' }] },
+  ]);
   await assert.rejects(driver.sendDm('acct', 'stranger', 'hi'), /have not accepted.*Nothing was sent/);
   // A folder that did not open is an error, never an empty or wrong list.
   await assert.rejects(driver.readInbox('acct', 10, 'hidden_requests'), /did not open that folder/);
@@ -284,6 +302,8 @@ test('send_dm confirms the message shows, and never claims a refused message or 
   writeFileSync(picture, 'x');
   assert.equal(await driver.sendDm('acct', 'jackw', 'hi  there'), undefined);
   assert.equal(await driver.sendDm('acct', 'jackw', 'look', picture), 'text and picture sent');
+  assert.equal(await driver.sendDm('acct', 'jackw', undefined, picture), 'picture sent');
+  await assert.rejects(driver.sendDm('acct', 'dana', undefined, picture), /picture was NOT sent .*accepts the chat/);
   assert.match((await driver.sendDm('acct', 'dana', 'look', picture)) ?? '', /^text sent; picture NOT sent .*accepts the chat/);
   await assert.rejects(driver.sendDm('acct', 'jackw', 'refuse me'), /refused the message/);
   await assert.rejects(driver.sendDm('acct', 'jackw', 'vanish'), /does not show in the conversation/);

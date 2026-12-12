@@ -220,6 +220,21 @@ export function messagePage(title: string, message: string, status: 'ok' | 'bad'
   );
 }
 
+/** Where the owner hands Claude a file that is too big for the chat. */
+export function uploadPage(state: 'ready' | 'done' | 'expired') {
+  if (state === 'done') return messagePage('File received', 'Go back to Claude and say it is there.', 'ok');
+  if (state === 'expired') return messagePage('This link has expired', 'Ask Claude for a new one.');
+  return layout(
+    'Send a file',
+    html`<h1>Send a file to Claude</h1>
+<p class="sub">One file, up to 20 MB. It is deleted after a day.</p>
+<div class="panel"><form method="post" enctype="multipart/form-data">
+  <input type="file" name="file" aria-label="File" required>
+  <button class="primary" type="submit">Send</button>
+</form></div>`,
+  );
+}
+
 export function consentPage(p: {
   csrf: string;
   clientName: string;

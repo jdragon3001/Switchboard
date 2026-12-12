@@ -90,6 +90,35 @@ export async function decrypt(keys: Keys, ciphertext: string, iv: string, aad: s
   return dec.decode(pt);
 }
 
+/** The same for a file's bytes. Standard base64, because the native encoder is far faster on megabytes. */
+export async function encryptBytes(
+  keys: Keys,
+  bytes: Uint8Array<ArrayBuffer>,
+  aad: string,
+): Promise<{ ciphertext: string; iv: string }> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: enc.encode(aad) },
+    keys.aes,
+    bytes,
+  );
+  return { ciphertext: new Uint8Array(ct).toBase64(), iv: b64url(iv) };
+}
+
+export async function decryptBytes(
+  keys: Keys,
+  ciphertext: string,
+  iv: string,
+  aad: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const pt = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: fromB64(iv), additionalData: enc.encode(aad) },
+    keys.aes,
+    new Uint8Array(Uint8Array.fromBase64(ciphertext)),
+  );
+  return new Uint8Array(pt);
+}
+
 export async function hmac(keys: Keys, message: string): Promise<string> {
   return b64url(new Uint8Array(await crypto.subtle.sign('HMAC', keys.hmac, enc.encode(message))));
 }

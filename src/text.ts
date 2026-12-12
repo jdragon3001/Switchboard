@@ -55,6 +55,13 @@ export function b64Utf8(text: string): string {
   return btoa(s);
 }
 
+/** Puts file content in a MIME body: base64 in lines of 76. */
+export const b64Lines = (bytes: Uint8Array) => bytes.toBase64().replace(/.{76}/g, '$&\r\n');
+
+/** A file name for a Content-Disposition header. */
+export const headerName = (name: string) =>
+  `filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+
 export function b64urlEncodeUtf8(text: string): string {
   return b64Utf8(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }

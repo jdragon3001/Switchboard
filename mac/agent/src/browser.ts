@@ -4,7 +4,7 @@
 import { chromium, devices, type BrowserContext, type Page } from 'playwright-core';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { Blocked, NeedsLogin, NotSupported, type Driver, type Message } from './driver.ts';
-import { pause, tap, timing, typeLikeAPerson, visible } from './human.ts';
+import { buttonNamed, pause, tap, timing, typeLikeAPerson, visible } from './human.ts';
 import * as ig from './ig-steps.ts';
 import * as undo from './ig-undo.ts';
 import { loginLockFile, pidAlive, profileDir } from './paths.ts';
@@ -57,6 +57,7 @@ export interface DriverOptions {
 interface Session {
   ctx: BrowserContext;
   mobile: boolean;
+  prompts?: boolean; // closing Instagram's own pop-ups is set up
   verified?: boolean; // signed-in username already checked for this browser context
   idle?: ReturnType<typeof setTimeout>;
 }
@@ -107,7 +108,14 @@ export function createBrowserDriver(opts: DriverOptions = {}): Driver {
       await closeSession(id);
       throw new NeedsLogin('not signed in');
     }
-    return s.ctx.pages()[0] ?? s.ctx.newPage();
+    const p = s.ctx.pages()[0] ?? (await s.ctx.newPage());
+    if (!s.prompts) {
+      s.prompts = true;
+      // Instagram puts this over any page, at any moment, until it is answered once (seen live 2026-12-12).
+      const ask = p.getByRole('dialog').filter({ hasText: /turn on notifications/i });
+      await p.addLocatorHandler(buttonNamed(ask, /^\s*not now\s*$/i).first(), (notNow) => notNow.click());
+    }
+    return p;
   }
 
   async function closeSession(id: string) {
@@ -156,12 +164,12 @@ export function createBrowserDriver(opts: DriverOptions = {}): Driver {
     readThread: (id, username, limit) =>
       run(id, async (p) => {
         await undo.openThread(p, 'read_thread', username, threads(id));
-        return (await undo.readMessages(p)).slice(-limit);
+        return undo.withPictures(p, (await undo.readMessages(p)).slice(-limit));
       }),
 
-    sendDm: (id, username, text, imagePath) =>
+    sendDm: (id, username, text, filePath) =>
       run(id, async (p) => {
-        if (imagePath && !existsSync(imagePath)) throw new Error('image file missing');
+        if (filePath && !existsSync(filePath)) throw new Error('picture file missing');
         await undo.openThread(p, 'send_dm', username, threads(id));
         if (await undo.isRequest(p)) {
           throw new NotSupported('send_dm: this person is a message request you have not accepted; accept the request first. Nothing was sent');
@@ -169,28 +177,33 @@ export function createBrowserDriver(opts: DriverOptions = {}): Driver {
 
         const composer = p.locator('div[role="textbox"][contenteditable="true"]').last();
         await composer.waitFor({ timeout: 15_000 });
-        await composer.click();
-        await typeLikeAPerson(p, text);
-        await pause(800, 2000);
         // A message Instagram refuses stays on screen marked "Failed to send" and is gone after a reload.
         const failures = () => p.getByText(/^failed to send$/i).count();
         const failedBefore = await failures();
-        await p.keyboard.press('Enter');
-        await pause(3000, 5000);
-        await assertNotBlocked(p);
-        if ((await composer.innerText()).trim()) throw new Error('text still in the message box; send may have failed');
-        if ((await failures()) > failedBefore) throw new Error('send_dm: Instagram refused the message ("Failed to send"); it was not sent');
-        const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
-        const newest = (await undo.readMessages(p)).slice(-3);
-        if (!newest.some((m) => m.from === 'me' && flat(m.text) === flat(text))) {
-          throw new Error('send_dm: the message does not show in the conversation; it may or may not have gone out, so it was not retried');
+        if (text) {
+          await composer.click();
+          await typeLikeAPerson(p, text);
+          await pause(800, 2000);
+          await p.keyboard.press('Enter');
+          await pause(3000, 5000);
+          await assertNotBlocked(p);
+          if ((await composer.innerText()).trim()) throw new Error('text still in the message box; send may have failed');
+          if ((await failures()) > failedBefore) throw new Error('send_dm: Instagram refused the message ("Failed to send"); it was not sent');
+          const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
+          const newest = (await undo.readMessages(p)).slice(-3);
+          if (!newest.some((m) => m.from === 'me' && flat(m.text) === flat(text))) {
+            throw new Error('send_dm: the message does not show in the conversation; it may or may not have gone out, so it was not retried');
+          }
         }
 
-        if (!imagePath) return undefined;
-        const notSent = (why: string) => `text sent; picture NOT sent (${why})`;
+        if (!filePath) return undefined;
+        const notSent = (why: string) => {
+          if (!text) throw new Error(`send_dm: the picture was NOT sent (${why})`);
+          return `text sent; picture NOT sent (${why})`;
+        };
         const file = p.locator('input[type="file"]');
         if (!(await file.count())) return notSent('this chat has no photo button yet; send it after they reply');
-        await file.last().setInputFiles(imagePath);
+        await file.last().setInputFiles(filePath);
         const chip = p.locator('[aria-label^="Remove attachment"]');
         if (!(await visible(chip, 10_000))) return notSent('Instagram did not take the file');
         await pause(800, 2000);
@@ -199,7 +212,7 @@ export function createBrowserDriver(opts: DriverOptions = {}): Driver {
         await assertNotBlocked(p);
         if ((await chip.count()) > 0) return notSent('it is still waiting in the message box');
         if ((await failures()) > failedBefore) return notSent('Instagram refused it; pictures are allowed only after the person accepts the chat');
-        return 'text and picture sent';
+        return text ? 'text and picture sent' : 'picture sent';
       }),
 
     likePost: (id, url) =>

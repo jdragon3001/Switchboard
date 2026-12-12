@@ -10,7 +10,17 @@ export interface Thread {
 }
 export interface Message {
   from: 'me' | 'them';
+  /** Empty for a picture or video sent without words. */
   text: string;
+  media?: ChatMedia[];
+}
+export interface ChatMedia {
+  /** "other" is something in the chat that is neither text, picture nor video, such as a voice message. */
+  kind: 'image' | 'video' | 'post' | 'other';
+  /** A shared post or Reel. */
+  link?: string;
+  /** The picture itself. Left out when Instagram would not give it, and for older ones past the first few. */
+  data?: { bytes: Uint8Array; type: string };
 }
 
 export interface Driver {
@@ -19,8 +29,9 @@ export interface Driver {
   expectOwner(accountId: string, username: string): void;
   readInbox(accountId: string, limit: number, folder: Folder): Promise<Thread[]>;
   readThread(accountId: string, username: string, limit: number): Promise<Message[]>;
-  // Returns a short note when something was only partly done (for example, text sent but not the image).
-  sendDm(accountId: string, username: string, text: string, imagePath?: string): Promise<string | undefined>;
+  // Returns a short note when something was only partly done (for example, text sent but not the picture).
+  // Text, a picture or video, or both.
+  sendDm(accountId: string, username: string, text: string | undefined, filePath?: string): Promise<string | undefined>;
   likePost(accountId: string, url: string): Promise<void>;
   comment(accountId: string, url: string, text: string): Promise<void>;
   // `files` are local paths; `owner` is the account's username, used to find the new post afterwards.

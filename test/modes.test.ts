@@ -202,7 +202,7 @@ test('read-only mode hides and refuses drafts too', async () => {
     subject: 's',
     body: 'b',
   });
-  assert.match((r.content as { text: string }[])[0]?.text ?? '', /^permission_disabled/);
+  assert.match((r.content as unknown as { text: string }[])[0]?.text ?? '', /^permission_disabled/);
 });
 
 test('a Google account connected with less access is sent to reconnect, before any approval', async () => {
@@ -214,7 +214,10 @@ test('a Google account connected with less access is sent to reconnect, before a
     subject: 's',
     body: 'b',
   });
-  assert.match((r.content as { text: string }[])[0]?.text ?? '', /^needs_reauth: .*less access.*Reconnect/);
+  assert.match(
+    (r.content as unknown as { text: string }[])[0]?.text ?? '',
+    /^needs_reauth: .*less access.*Reconnect/,
+  );
   assert.equal((await repo.pendingApprovals(ctx.env.db)).length, 0);
 });
 
@@ -225,7 +228,10 @@ test('a job cut off on the Mac is reported as uncertain, and an empty poll stays
   await repo.takeJob(ctx.env.db, ctx.env.keys);
   await ctx.env.db.run('UPDATE jobs SET taken_at = ?', Date.now() - 3600_000);
   const r = await callTool(ctx.env, 'switchboard_check', { id: 'jb_lost' });
-  assert.match((r.content as { text: string }[])[0]?.text ?? '', /may or may not have gone through/);
+  assert.match(
+    (r.content as unknown as { text: string }[])[0]?.text ?? '',
+    /may or may not have gone through/,
+  );
 
   let queries = 0;
   const { all, run } = ctx.env.db;

@@ -1,5 +1,5 @@
 // Every SQL statement in Switchboard lives in this file.
-import { decrypt, encrypt, type Keys } from './crypto.ts';
+import { decrypt, decryptBytes, encrypt, encryptBytes, type Keys } from './crypto.ts';
 
 type Param = string | number | null;
 
@@ -330,8 +330,8 @@ export function recentAudit(db: Db, limit = 200) {
   );
 }
 
-export type Mode = 'auto' | 'ask' | 'read_only';
-export const MODES: Mode[] = ['auto', 'ask', 'read_only'];
+export type Mode = 'auto' | 'chat' | 'ask' | 'read_only';
+export const MODES: Mode[] = ['chat', 'ask', 'auto', 'read_only'];
 
 /** The write mode. A new install starts in "ask", so nothing changes until the owner says yes. */
 export async function getMode(db: Db): Promise<Mode> {
@@ -507,25 +507,24 @@ export async function setSetting(db: Db, key: string, value: string | null): Pro
     );
 }
 
-export async function saveMedia(
-  db: Db,
-  m: { id: string; job_id: string; account_id: string; file_id: string },
-) {
+/** `file` is a file id (src/files.ts), which names the account itself; the account_id column predates it. */
+export async function saveMedia(db: Db, m: { id: string; job_id: string; file: string }) {
   await db.run(
-    'INSERT INTO media (id, job_id, account_id, file_id, created_at) VALUES (?, ?, ?, ?, ?)',
+    "INSERT INTO media (id, job_id, account_id, file_id, created_at) VALUES (?, ?, '', ?, ?)",
     m.id,
     m.job_id,
-    m.account_id,
-    m.file_id,
+    m.file,
     Date.now(),
   );
 }
 
 /** A media file, only while its job is still waiting or running. */
 export function activeMedia(db: Db, id: string) {
-  return first<{ account_id: string; file_id: string }>(
+  return first<{ file: string }>(
     db,
-    `SELECT m.account_id, m.file_id FROM media m JOIN jobs j ON j.id = m.job_id
+    // Rows from before file ids hold a Drive id and its account.
+    `SELECT CASE m.account_id WHEN '' THEN m.file_id ELSE 'google:' || m.account_id || ':drive/' || m.file_id END AS file
+     FROM media m JOIN jobs j ON j.id = m.job_id
      WHERE m.id = ? AND j.status IN ('queued', 'running')`,
     id,
   );
@@ -612,6 +611,82 @@ export async function jobOutcome(
       : undefined;
   const lost = row.status === 'running' && Date.now() - (row.taken_at ?? 0) > JOB_LOST_MS;
   return { status: row.status, account_id: row.account_id, not_before: row.not_before, lost, result };
+}
+
+// ---------- uploaded files ----------
+
+const UPLOAD_KEPT_MS = 24 * 3600_000;
+const PART_BYTES = 1_200_000; // under D1's 2 MB a row once encoded
+
+export interface Upload {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+}
+
+/** Keeps a file for a day. Returns false if the id was used before: an upload link works once. */
+export async function saveUpload(
+  db: Db,
+  keys: Keys,
+  u: { id: string; name: string; type: string; bytes: Uint8Array<ArrayBuffer> },
+): Promise<boolean> {
+  const now = Date.now();
+  const old = 'SELECT id FROM uploads WHERE created_at < ?';
+  await db.run(`DELETE FROM upload_parts WHERE upload_id IN (${old})`, now - UPLOAD_KEPT_MS);
+  await db.run('DELETE FROM uploads WHERE created_at < ?', now - UPLOAD_KEPT_MS);
+  const added = await db.run(
+    'INSERT INTO uploads (id, name, type, size, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING',
+    u.id,
+    u.name,
+    u.type,
+    u.bytes.length,
+    now,
+  );
+  if (added !== 1) return false;
+  try {
+    for (let n = 0; n * PART_BYTES < u.bytes.length; n++) {
+      const part = u.bytes.slice(n * PART_BYTES, (n + 1) * PART_BYTES);
+      const { ciphertext, iv } = await encryptBytes(keys, part, `${u.id}:${n}`);
+      await db.run(
+        'INSERT INTO upload_parts (upload_id, n, ciphertext, iv) VALUES (?, ?, ?, ?)',
+        u.id,
+        n,
+        ciphertext,
+        iv,
+      );
+    }
+  } catch (e) {
+    // Half a file is no file, and the link must work again.
+    await db.run('DELETE FROM upload_parts WHERE upload_id = ?', u.id);
+    await db.run('DELETE FROM uploads WHERE id = ?', u.id);
+    throw e;
+  }
+  return true;
+}
+
+export function getUpload(db: Db, id: string): Promise<Upload | undefined> {
+  return first<Upload>(
+    db,
+    'SELECT id, name, type, size FROM uploads WHERE id = ? AND created_at >= ?',
+    id,
+    Date.now() - UPLOAD_KEPT_MS,
+  );
+}
+
+export async function readUpload(db: Db, keys: Keys, u: Upload): Promise<Uint8Array<ArrayBuffer>> {
+  const out = new Uint8Array(u.size);
+  for (let n = 0; n * PART_BYTES < u.size; n++) {
+    const row = await first<{ ciphertext: string; iv: string }>(
+      db,
+      'SELECT ciphertext, iv FROM upload_parts WHERE upload_id = ? AND n = ?',
+      u.id,
+      n,
+    );
+    if (!row) throw new Error('an uploaded file is missing a part');
+    out.set(await decryptBytes(keys, row.ciphertext, row.iv, `${u.id}:${n}`), n * PART_BYTES);
+  }
+  return out;
 }
 
 // ---------- paired Macs ----------

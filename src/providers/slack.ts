@@ -1,7 +1,17 @@
 import { z } from 'zod';
 import type { Credential } from '../db.ts';
+import { fileLines, fileType, loadFiles } from '../files.ts';
 import { decodeEntities, truncate, untrusted } from '../text.ts';
-import { type CallCtx, inFull, type Provider, ToolError, tool } from './kit.ts';
+import {
+  type CallCtx,
+  fileRef,
+  filesArg,
+  inFull,
+  type Provider,
+  type StoredFile,
+  ToolError,
+  tool,
+} from './kit.ts';
 
 const API = 'https://slack.com/api';
 const CACHE_MS = 10 * 60 * 1000;
@@ -232,7 +242,6 @@ const params = z
   .record(z.string(), z.unknown())
   .default({})
   .describe("The method's arguments by name. Channels and people are ids here.");
-const MAX_TEXT_FILE = 50_000;
 const channelArg = z.string().min(1).describe('Channel id, or #name.');
 const tsArg = z.string().regex(/^\d+\.\d+$/, 'must be a ts such as 1700000000.000100');
 const markdown = z
@@ -261,7 +270,81 @@ interface Msg {
   text?: string;
   thread_ts?: string;
   reply_count?: number;
-  files?: { name?: string }[];
+  files?: SlackFile[];
+  attachments?: Attachment[];
+  blocks?: { type: string; image_url?: string; alt_text?: string; slack_file?: { id?: string } }[];
+}
+
+interface SlackFile {
+  id: string;
+  name?: string | null;
+  title?: string;
+  mimetype?: string;
+  filetype?: string;
+  size?: number;
+  mode?: string;
+  is_external?: boolean;
+  permalink?: string;
+  url_private?: string;
+  url_private_download?: string;
+  [thumb: `thumb_${string}`]: unknown;
+}
+
+/** Link previews, forwarded messages and what bots post. */
+interface Attachment {
+  title?: string;
+  author_name?: string;
+  text?: string;
+  fallback?: string;
+  image_url?: string;
+  files?: SlackFile[];
+}
+
+function listFile(ctx: CallCtx, f: SlackFile) {
+  const name = untrusted(f.name || f.title || f.id);
+  if (f.mode === 'tombstone') return { name, note: 'This file was deleted.' };
+  if (f.mode === 'hidden_by_limit') return { name, note: "Hidden by Slack's free plan." };
+  return { name, type: f.mimetype || f.filetype, size: f.size, file: fileRef(ctx, f.id) };
+}
+
+/** Downloads from Slack's own file host, where the token is the key. */
+async function slackFile(ctx: CallCtx, link: unknown, html: boolean): Promise<Response> {
+  const u = typeof link === 'string' ? URL.parse(link) : null;
+  if (u?.protocol !== 'https:' || !/(^|\.)slack\.com$/.test(u.hostname))
+    throw new ToolError('not_supported', 'Slack gives no download for this file. Open it in Slack.');
+  const res = await ctx.api<Response>(u.href, { as: 'response', reauthOn401: false });
+  // Without access Slack answers with its sign-in page instead of an error.
+  if (!html && /^text\/html/.test(res.headers.get('Content-Type') ?? '')) {
+    await res.body?.cancel();
+    throw new ToolError(
+      'upstream_error',
+      'Slack would not give this file. Reconnect the workspace in Switchboard.',
+    );
+  }
+  return res;
+}
+
+async function openSlackFile(ctx: CallCtx, id: string): Promise<StoredFile> {
+  const { file: f } = await slack<{ file: SlackFile }>(ctx, 'files.info', { file: id });
+  if (f.is_external)
+    throw new ToolError(
+      'not_supported',
+      `This file lives outside Slack: ${f.url_private ?? f.permalink ?? ''}`,
+    );
+  const name = f.name || f.title || f.id;
+  // A canvas downloads as a web page.
+  const type = f.mimetype === 'application/vnd.slack-docs' ? 'text/html' : fileType(name, f.mimetype);
+  const small = ['1024', '960', '800', '720', '480', '360', 'pdf']
+    .map((n) => f[`thumb_${n}`])
+    .find((x) => typeof x === 'string');
+  return {
+    name,
+    type,
+    size: f.size,
+    link: f.permalink,
+    open: () => slackFile(ctx, f.url_private_download ?? f.url_private, type === 'text/html'),
+    ...(small ? { small: () => slackFile(ctx, small, false) } : {}),
+  };
 }
 
 async function render(ctx: CallCtx, messages: Msg[]) {
@@ -271,15 +354,31 @@ async function render(ctx: CallCtx, messages: Msg[]) {
     for (const x of (m.text ?? '').matchAll(/<@([UW][A-Z0-9]+)/g)) if (x[1]) ids.add(x[1]);
   }
   const names = await userNames(ctx, ids);
-  return messages.map((m) => ({
-    ts: m.ts,
-    time: new Date(Number(m.ts) * 1000).toISOString(),
-    from: (m.user && names.get(m.user)) || m.username || m.user || m.bot_id,
-    text: untrusted(readableText(m.text ?? '', names)),
-    thread_ts: m.thread_ts && m.thread_ts !== m.ts ? m.thread_ts : undefined,
-    replies: m.reply_count,
-    files: m.files?.map((f) => f.name).filter(Boolean),
-  }));
+  return messages.map((m) => {
+    const extra = (m.attachments ?? [])
+      .map((a) => [a.author_name, a.title, a.text || (a.title ? '' : a.fallback)].filter(Boolean).join('\n'))
+      .filter(Boolean)
+      .map((t) => readableText(t, names));
+    const files = [...(m.files ?? []), ...(m.attachments ?? []).flatMap((a) => a.files ?? [])].map((f) =>
+      listFile(ctx, f),
+    );
+    // Pictures on the web, such as a GIF: view_file takes the link as it is.
+    const pictures = [...(m.blocks ?? []), ...(m.attachments ?? [])].flatMap((x) =>
+      x.image_url
+        ? [{ name: 'alt_text' in x && x.alt_text ? untrusted(x.alt_text) : undefined, file: x.image_url }]
+        : [],
+    );
+    return {
+      ts: m.ts,
+      time: new Date(Number(m.ts) * 1000).toISOString(),
+      from: (m.user && names.get(m.user)) || m.username || m.user || m.bot_id,
+      text: untrusted(readableText(m.text ?? '', names)),
+      thread_ts: m.thread_ts && m.thread_ts !== m.ts ? m.thread_ts : undefined,
+      replies: m.reply_count,
+      attached: extra.length ? untrusted(extra.join('\n\n')) : undefined,
+      files: files.length || pictures.length ? [...files, ...pictures] : undefined,
+    };
+  });
 }
 
 function parseToken(json: Record<string, unknown>, previous?: Credential): Credential {
@@ -355,6 +454,7 @@ export const slackProvider: Provider = {
     );
     return { externalId: `${r.team_id}:${r.user_id}`, displayName: `${r.team} (${r.user})` };
   },
+  file: openSlackFile,
   tools: [
     tool({
       name: 'slack_search',
@@ -422,7 +522,7 @@ export const slackProvider: Provider = {
     tool({
       name: 'slack_read_channel',
       description:
-        'Reads recent messages in a channel or DM, newest first, with names resolved. Use slack_read_thread for replies.',
+        'Reads recent messages in a channel or DM, newest first, with names resolved. Pictures and files are listed with a `file` id: view_file shows them. Use slack_read_thread for replies.',
       kind: 'read',
       input: z.object({
         channel: z.string().min(1).describe('Channel id, or #name.'),
@@ -452,7 +552,8 @@ export const slackProvider: Provider = {
 
     tool({
       name: 'slack_read_thread',
-      description: 'Reads every reply in a Slack thread, oldest first.',
+      description:
+        'Reads every reply in a Slack thread, oldest first, with the pictures and files in it (view_file shows them).',
       kind: 'read',
       input: z.object({
         channel: z.string().min(1).describe('Channel id, or #name.'),
@@ -594,62 +695,56 @@ export const slackProvider: Provider = {
 
     tool({
       name: 'slack_upload_file',
-      description: 'Uploads a file to a Slack channel, DM or person, with an optional message.',
+      description:
+        'Sends pictures or files to a Slack channel, DM or person, with an optional message. Several files go in one message.',
       kind: 'write',
-      input: z
-        .object({
-          to: z.string().min(1).describe('Channel id, #name, or a person’s id (U…) for a DM.'),
-          filename: z.string().min(1).max(200),
-          base64: z.base64().max(10_000_000).optional(),
-          content: z
-            .string()
-            .max(MAX_TEXT_FILE)
-            .optional()
-            .describe('The file as plain text, instead of base64.'),
-          text: z.string().optional().describe('A message to go with the file.'),
-          thread_ts: tsArg.optional(),
-        })
-        .refine((f) => !f.base64 !== !f.content, 'give base64 or content, not both'),
+      input: z.object({
+        to: z.string().min(1).describe('Channel id, #name, or a person’s id (U…) for a DM.'),
+        files: filesArg,
+        text: z.string().max(12_000).optional().describe('A message to go with the files.'),
+        thread_ts: tsArg.optional(),
+      }),
       async preview(ctx, i) {
         const { label } = await destination(ctx, i.to);
+        const names = i.files.map((f) => f.name).join(', ');
         return {
-          action: 'Upload a file to Slack',
-          summary: `${i.filename}, from ${ctx.account.display_name ?? ctx.account.label} to ${label}`,
-          details: `From: ${ctx.account.display_name ?? ctx.account.label}\nTo: ${label}${i.thread_ts ? ', in a thread' : ''}\nFile: ${i.filename} (${fileBytes(i).length} bytes)\n\n${i.text ?? ''}${i.content ? `\n\nIn the file:\n${i.content}` : ''}`,
+          action: i.files.length > 1 ? `Send ${i.files.length} files to Slack` : 'Send a file to Slack',
+          summary: `${names}, from ${ctx.account.display_name ?? ctx.account.label} to ${label}`,
+          details: `From: ${ctx.account.display_name ?? ctx.account.label}\nTo: ${label}${i.thread_ts ? ', in a thread' : ''}\n${await fileLines(ctx.env, i.files)}\n\n${i.text ?? ''}`,
         };
       },
       async run(ctx, i) {
-        const bytes = fileBytes(i);
+        const files = await loadFiles(ctx.env, i.files);
         const channel = await (await destination(ctx, i.to)).open();
-        const slot = await slack<{ upload_url: string; file_id: string }>(ctx, 'files.getUploadURLExternal', {
-          filename: i.filename,
-          length: bytes.length,
-        });
-        // The one-time address carries its own permission, and the token goes only to Slack.
-        const to = new URL(slot.upload_url);
-        if (to.protocol !== 'https:' || !/(^|\.)slack\.com$/.test(to.hostname))
-          throw new ToolError('upstream_error', 'Slack gave an unexpected upload address.');
-        await ctx.api<string>(slot.upload_url, {
-          method: 'POST',
-          body: bytes,
-          as: 'text',
-          reauthOn401: false,
-        });
+        const sent: { id: string; title: string }[] = [];
+        for (const f of files) {
+          const slot = await slack<{ upload_url: string; file_id: string }>(
+            ctx,
+            'files.getUploadURLExternal',
+            { filename: f.name, length: f.bytes.length },
+          );
+          // The one-time address carries its own permission, and the token goes only to Slack.
+          const to = new URL(slot.upload_url);
+          if (to.protocol !== 'https:' || !/(^|\.)slack\.com$/.test(to.hostname))
+            throw new ToolError('upstream_error', 'Slack gave an unexpected upload address.');
+          await ctx.api<string>(slot.upload_url, {
+            method: 'POST',
+            body: f.bytes,
+            as: 'text',
+            reauthOn401: false,
+          });
+          sent.push({ id: slot.file_id, title: f.name });
+        }
         await slack(
           ctx,
           'files.completeUploadExternal',
-          {
-            files: [{ id: slot.file_id, title: i.filename }],
-            channel_id: channel,
-            initial_comment: i.text,
-            thread_ts: i.thread_ts,
-          },
+          { files: sent, channel_id: channel, initial_comment: i.text, thread_ts: i.thread_ts },
           'POST',
         );
         return {
           channel_id: channel,
-          file_id: slot.file_id,
-          note: 'Uploaded. slack_write files.delete removes it.',
+          files: sent.map((f) => ({ name: f.title, file_id: f.id, file: fileRef(ctx, f.id) })),
+          note: 'Sent. To take it back, use slack_write files.delete and then slack_delete_message.',
         };
       },
     }),
@@ -695,9 +790,3 @@ export const slackProvider: Provider = {
     }),
   ],
 };
-
-function fileBytes(f: { base64?: string; content?: string }): Uint8Array<ArrayBuffer> {
-  return new Uint8Array(
-    f.base64 ? Uint8Array.fromBase64(f.base64) : new TextEncoder().encode(f.content ?? ''),
-  );
-}

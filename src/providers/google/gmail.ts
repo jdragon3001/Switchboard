@@ -1,22 +1,28 @@
 import { z } from 'zod';
+import { fileLines, fileType, type LoadedFile, loadFiles } from '../../files.ts';
 import {
+  b64Lines,
   b64Utf8,
   b64urlDecodeUtf8,
   b64urlEncodeUtf8,
   decodeEntities,
+  headerName,
   htmlToText,
   truncate,
   untrusted,
 } from '../../text.ts';
-import { type CallCtx, ToolError, tool } from '../kit.ts';
+import { type CallCtx, type FileArg, fileRef, filesArg, type StoredFile, ToolError, tool } from '../kit.ts';
 
 const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const UPLOAD = 'https://gmail.googleapis.com/upload/gmail/v1/users/me';
+const MAX_ATTACHED = 18_000_000; // 25 MB once encoded, which is Gmail's limit
 
 interface Header {
   name: string;
   value: string;
 }
 interface Part {
+  partId?: string;
   mimeType?: string;
   filename?: string;
   headers?: Header[];
@@ -45,14 +51,15 @@ const maxChars = z
   .default(20_000)
   .describe('Cut the text after this many characters.');
 
-/** Walks a MIME tree: prefers text/plain, falls back to HTML, and collects attachment names. */
-export function messageBody(payload: Part | undefined): { text: string; attachments: string[] } {
+/** Walks a MIME tree: prefers text/plain, falls back to HTML, and collects the attachments. */
+export function messageBody(payload: Part | undefined): { text: string; attachments: Part[] } {
   let plain = '';
   let html = '';
-  const attachments: string[] = [];
+  const attachments: Part[] = [];
   const walk = (p: Part) => {
-    if (p.filename && (p.body?.attachmentId || p.body?.size)) {
-      attachments.push(p.filename);
+    // A picture inside the text can come without a name.
+    if (p.body?.attachmentId || (p.filename && p.body?.size)) {
+      attachments.push(p);
       return;
     }
     const data = p.body?.data;
@@ -76,13 +83,46 @@ function summary(m: Message) {
   };
 }
 
-function readable(m: Message, max: number) {
+const partName = (p: Part) =>
+  p.filename ||
+  `${p.mimeType?.startsWith('image/') ? 'picture' : 'file'}.${p.mimeType?.split('/')[1] ?? 'bin'}`;
+
+/** An attachment by "<message id>/<part id>": Gmail's own attachment ids change on every read. */
+export async function openAttachment(ctx: CallCtx, id: string): Promise<StoredFile> {
+  const [message = '', partId = ''] = id.split('/');
+  const base = `${API}/messages/${encodeURIComponent(message)}`;
+  const m = await ctx.api<Message>(`${base}?format=full`);
+  const p = messageBody(m.payload).attachments.find((x) => x.partId === partId);
+  if (!p) throw new ToolError('invalid_input', 'That email has no such attachment.');
+  return {
+    name: partName(p),
+    type: fileType(partName(p), p.mimeType),
+    size: p.body?.size,
+    async open() {
+      const data =
+        p.body?.data ??
+        (
+          await ctx.api<{ data: string }>(
+            `${base}/attachments/${encodeURIComponent(p.body?.attachmentId ?? '')}`,
+          )
+        ).data;
+      return new Response(new Uint8Array(Uint8Array.fromBase64(data, { alphabet: 'base64url' })));
+    },
+  };
+}
+
+function readable(ctx: CallCtx, m: Message, max: number) {
   const { text, attachments } = messageBody(m.payload);
   return {
     ...summary(m),
     cc: header(m, 'Cc') || undefined,
     labels: m.labelIds,
-    attachments,
+    attachments: attachments.map((p) => ({
+      name: untrusted(partName(p)),
+      type: fileType(partName(p), p.mimeType),
+      size: p.body?.size,
+      file: fileRef(ctx, `gmail/${m.id}/${p.partId}`),
+    })),
     body: untrusted(truncate(text, max)),
   };
 }
@@ -135,12 +175,13 @@ export const gmailTools = [
 
   tool({
     name: 'gmail_read_message',
-    description: 'Reads one Gmail message as plain text, with its headers and attachment names.',
+    description:
+      'Reads one Gmail message as plain text, with its headers and attachments. view_file shows an attachment by its `file` id.',
     kind: 'read',
     input: z.object({ message_id: z.string().min(1), max_chars: maxChars }),
     async run(ctx, { message_id, max_chars }) {
       const m = await ctx.api<Message>(`${API}/messages/${encodeURIComponent(message_id)}?format=full`);
-      return readable(m, max_chars);
+      return readable(ctx, m, max_chars);
     },
   }),
 
@@ -155,7 +196,7 @@ export const gmailTools = [
       );
       const messages = t.messages ?? [];
       const each = Math.max(500, Math.floor(max_chars / Math.max(messages.length, 1)));
-      return { thread_id: t.id, messages: messages.map((m) => readable(m, each)) };
+      return { thread_id: t.id, messages: messages.map((m) => readable(ctx, m, each)) };
     },
   }),
 
@@ -210,6 +251,7 @@ export const gmailTools = [
         .describe('For a reply, defaults to "Re: <original subject>".'),
       body: z.string().describe('Plain-text body.'),
       reply_to_message_id: z.string().optional().describe('Gmail message id to reply to.'),
+      files: filesArg.optional().describe('Files to attach, up to 18 MB together.'),
     }),
     async run(ctx, input) {
       return createDraft(ctx, input);
@@ -235,28 +277,68 @@ export const gmailTools = [
         .describe('For a reply, defaults to "Re: <original subject>".'),
       body: z.string().describe('Plain-text body.'),
       reply_to_message_id: z.string().optional().describe('Gmail message id to reply to.'),
+      files: filesArg.optional().describe('Files to attach, up to 18 MB together.'),
     }),
     async preview(ctx, input) {
       const { to, subject } = await compose(ctx, input);
       return {
         action: 'Send an email',
         summary: `From ${ctx.account.display_name ?? ctx.account.label} to ${to} · ${subject ?? '(no subject)'}`,
-        details: `From: ${ctx.account.display_name ?? ctx.account.label}\nTo: ${to}${input.cc ? `\nCc: ${input.cc}` : ''}\nSubject: ${subject ?? ''}\n\n${input.body}`,
+        details: `From: ${ctx.account.display_name ?? ctx.account.label}\nTo: ${to}${input.cc ? `\nCc: ${input.cc}` : ''}\nSubject: ${subject ?? ''}${input.files ? `\n${await fileLines(ctx.env, input.files)}` : ''}\n\n${input.body}`,
       };
     },
     async run(ctx, input) {
-      const { to, subject, message } = await compose(ctx, input);
-      const sent = await ctx.api<{ id: string; threadId: string }>(`${API}/messages/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(message),
-      });
+      const { to, subject, mime, threadId } = await compose(ctx, input);
+      const sent = await submit<{ id: string; threadId: string }>(
+        ctx,
+        'messages/send',
+        await mime(),
+        threadId,
+      );
       return { message_id: sent.id, thread_id: sent.threadId, to, subject, note: 'Sent.' };
     },
   }),
 ];
 
-type Compose = { to?: string; cc?: string; subject?: string; body: string; reply_to_message_id?: string };
+type Compose = { to?: string; cc?: string; subject?: string; body: string } & {
+  reply_to_message_id?: string;
+  files?: FileArg[];
+};
+
+const word = (t: string) => `=?UTF-8?B?${b64Utf8(t)}?=`;
+
+function attachment(f: LoadedFile): string {
+  return [
+    `Content-Type: ${f.type}; name="${word(f.name)}"`,
+    `Content-Disposition: attachment; ${headerName(f.name)}`,
+    'Content-Transfer-Encoding: base64',
+    '',
+    b64Lines(f.bytes),
+  ].join('\r\n');
+}
+
+/** Hands Gmail a finished message. One with files goes as an upload, which takes far more than the JSON form. */
+function submit<T>(
+  ctx: CallCtx,
+  to: 'messages/send' | 'drafts',
+  mime: string,
+  threadId?: string,
+): Promise<T> {
+  const about = (m: object) => JSON.stringify(to === 'drafts' ? { message: m } : m);
+  const thread = threadId ? { threadId } : {};
+  if (!/^Content-Type: multipart/m.test(mime.slice(0, mime.indexOf('\r\n\r\n'))))
+    return ctx.api<T>(`${API}/${to}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: about({ raw: b64urlEncodeUtf8(mime), ...thread }),
+    });
+  const b = `sb${crypto.randomUUID()}`;
+  return ctx.api<T>(`${UPLOAD}/${to}?uploadType=multipart`, {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${b}` },
+    body: `--${b}\r\nContent-Type: application/json\r\n\r\n${about(thread)}\r\n--${b}\r\nContent-Type: message/rfc822\r\n\r\n${mime}\r\n--${b}--`,
+  });
+}
 
 /** Builds the MIME message, filling in the recipient, subject and threading headers for a reply. */
 async function compose(ctx: CallCtx, input: Compose) {
@@ -280,29 +362,47 @@ async function compose(ctx: CallCtx, input: Compose) {
       );
   }
   if (!to) throw new ToolError('invalid_input', 'to is required unless reply_to_message_id is set');
-  const encodedSubject = `=?UTF-8?B?${b64Utf8(subject ?? '')}?=`;
-  const bodyB64 = b64Utf8(input.body).replace(/.{76}/g, '$&\r\n');
-  const mime = [
-    `To: ${to}`,
-    ...(input.cc ? [`Cc: ${input.cc}`] : []),
-    `Subject: ${encodedSubject}`,
-    ...extra,
-    'MIME-Version: 1.0',
+  const textPart = [
     'Content-Type: text/plain; charset="UTF-8"',
     'Content-Transfer-Encoding: base64',
     '',
-    bodyB64,
+    b64Lines(new TextEncoder().encode(input.body)),
   ].join('\r\n');
-  return { to, subject, message: { raw: b64urlEncodeUtf8(mime), ...(threadId ? { threadId } : {}) } };
+  const boundary = `mix${crypto.randomUUID()}`;
+  return {
+    to,
+    subject,
+    threadId,
+    /** The finished message. Files are fetched only here, so a preview downloads none. */
+    async mime() {
+      const files = await loadFiles(ctx.env, input.files ?? [], MAX_ATTACHED);
+      return [
+        `To: ${to}`,
+        ...(input.cc ? [`Cc: ${input.cc}`] : []),
+        `Subject: ${word(subject ?? '')}`,
+        ...extra,
+        'MIME-Version: 1.0',
+        ...(files.length
+          ? [
+              `Content-Type: multipart/mixed; boundary="${boundary}"`,
+              '',
+              ...[textPart, ...files.map(attachment)].flatMap((p) => [`--${boundary}`, p]),
+              `--${boundary}--`,
+            ]
+          : [textPart]),
+      ].join('\r\n');
+    },
+  };
 }
 
 async function createDraft(ctx: CallCtx, input: Compose) {
-  const { to, subject, message } = await compose(ctx, input);
-  const draft = await ctx.api<{ id: string; message: { id: string; threadId: string } }>(`${API}/drafts`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message }),
-  });
+  const { to, subject, mime, threadId } = await compose(ctx, input);
+  const draft = await submit<{ id: string; message: { id: string; threadId: string } }>(
+    ctx,
+    'drafts',
+    await mime(),
+    threadId,
+  );
   return {
     draft_id: draft.id,
     message_id: draft.message.id,

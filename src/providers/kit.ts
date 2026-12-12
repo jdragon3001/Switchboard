@@ -1,6 +1,6 @@
 // What every provider module builds on: the Provider and Tool shapes, errors, and the call context
 // that hands a tool a live token and a fetch helper.
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { Env } from '../config.ts';
 import * as repo from '../db.ts';
 
@@ -55,17 +55,69 @@ export function inFull(value: unknown): string {
   return text;
 }
 
-/** A tool result that is a picture. `callTool` sends it to Claude as MCP image content. */
-export class ImageResult {
-  readonly data: string;
-  readonly mimeType: string;
+/** One MCP content block. */
+export type Block = { type: string } & Record<string, unknown>;
+
+/** A tool result with MCP content blocks (a picture, a PDF) ahead of its text. */
+export class Shown {
+  readonly blocks: Block[];
   readonly about: Record<string, unknown>;
-  constructor(bytes: Uint8Array, mimeType: string, about: Record<string, unknown>) {
-    this.data = bytes.toBase64();
-    this.mimeType = mimeType;
+  constructor(blocks: Block[], about: Record<string, unknown>) {
+    this.blocks = blocks;
     this.about = about;
   }
 }
+
+/** A tool result that is a picture. */
+export class ImageResult extends Shown {
+  constructor(bytes: Uint8Array, mimeType: string, about: Record<string, unknown>) {
+    super([{ type: 'image', data: bytes.toBase64(), mimeType }], about);
+  }
+}
+
+/** A file in one of the apps. Nothing is downloaded until `open` or `small` is called. */
+export interface StoredFile {
+  name: string;
+  type: string;
+  size?: number;
+  /** Where the owner sees it in the app. */
+  link?: string;
+  open(): Promise<Response>;
+  /** A smaller picture of it, when the app makes one. */
+  small?(): Promise<Response>;
+  /** Drops a download that had to start just to learn what the file is. */
+  close?(): void;
+}
+
+/** The id view_file and the sending tools take. */
+export const fileRef = (ctx: CallCtx, id: string) => `${ctx.provider.id}:${ctx.account.id}:${id}`;
+
+const MAX_INLINE = 1_000_000; // an approval stores the whole call in one database row
+/** A file to send. `name` is always given, so the owner reads in the request what goes out. */
+export const fileArg = z
+  .object({
+    name: z.string().min(1).max(200).describe('The name it is sent under, e.g. report.pdf.'),
+    file: z.string().optional().describe('A file id from any tool here, of any app, or from upload_link.'),
+    url: z
+      .url({ protocol: /^https$/ })
+      .optional()
+      .describe('A public https link to the file.'),
+    text: z.string().max(50_000).optional().describe('The file as plain text.'),
+    base64: z.base64().max(MAX_INLINE).optional().describe('Only for tiny files: use upload_link instead.'),
+  })
+  .refine(
+    (f) => [f.file, f.url, f.text, f.base64].filter((x) => x !== undefined).length === 1,
+    'give exactly one of file, url, text, base64',
+  );
+export type FileArg = z.infer<typeof fileArg>;
+export const filesArg = z
+  .array(fileArg)
+  .min(1)
+  .max(10)
+  .refine(
+    (all) => all.reduce((n, f) => n + (f.text?.length ?? 0) + (f.base64?.length ?? 0), 0) <= MAX_INLINE,
+    'together these files are too large to pass as text or base64; use upload_link',
+  );
 
 /** Declares a tool with its input type inferred from the schema. */
 export function tool<S extends z.ZodObject>(t: {
@@ -111,6 +163,8 @@ export interface Provider {
   displayName: string;
   auth: OAuthSpec | ApiKeySpec | BrowserSpec;
   whoami(ctx: CallCtx): Promise<{ externalId: string; displayName: string }>;
+  /** Finds a file from the part of its id after the account. */
+  file?(ctx: CallCtx, id: string): Promise<StoredFile>;
   tools: ToolDef[];
 }
 

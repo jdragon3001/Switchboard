@@ -42,6 +42,8 @@ export interface Env {
   keys: Keys;
   config: Config;
   fetch: typeof fetch;
+  /** Whether a host name leads only to public addresses. Set on Node, which can reach private networks; a Worker cannot. */
+  isPublicHost?(host: string): Promise<boolean>;
 }
 
 export async function makeEnv(
