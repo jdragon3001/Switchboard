@@ -4,7 +4,7 @@
 import { chromium, devices, type BrowserContext, type Page } from 'playwright-core';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { Blocked, NeedsLogin, NotSupported, type Driver, type Message } from './driver.ts';
-import { buttonNamed, pause, tap, timing, typeLikeAPerson, visible } from './human.ts';
+import { pause, tap, timing, typeLikeAPerson, visible } from './human.ts';
 import * as ig from './ig-steps.ts';
 import * as undo from './ig-undo.ts';
 import { loginLockFile, pidAlive, profileDir } from './paths.ts';
@@ -163,8 +163,8 @@ export function createBrowserDriver(opts: DriverOptions = {}): Driver {
       run(id, async (p) => {
         if (imagePath && !existsSync(imagePath)) throw new Error('image file missing');
         await undo.openThread(p, 'send_dm', username, threads(id));
-        if (await visible(buttonNamed(p.locator('main'), 'Accept'), 1000)) {
-          throw new NotSupported('send_dm: this person is a message request you have not accepted; accept it on Instagram first. Nothing was sent');
+        if (await undo.isRequest(p)) {
+          throw new NotSupported('send_dm: this person is a message request you have not accepted; accept the request first. Nothing was sent');
         }
 
         const composer = p.locator('div[role="textbox"][contenteditable="true"]').last();
@@ -229,6 +229,8 @@ export function createBrowserDriver(opts: DriverOptions = {}): Driver {
     editCaption: (id, url, caption) => run(id, (p) => undo.editCaption(p, url, caption)),
     deleteStory: (id, which) => run(id, (p) => undo.deleteStory(p, owners.get(id) ?? '', which)),
     unsendDm: (id, username, text) => run(id, (p) => undo.unsend(p, owners.get(id) ?? '', username, text, threads(id))),
+    acceptRequest: (id, username) => run(id, (p) => undo.acceptRequest(p, username, threads(id))),
+    deleteRequest: (id, username) => run(id, (p) => undo.deleteRequest(p, username, threads(id))),
 
     close: async () => {
       await Promise.all([...sessions.keys()].map(closeSession));

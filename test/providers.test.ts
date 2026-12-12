@@ -1066,6 +1066,8 @@ test('undo and edit tools queue their job at once, with no daily cap or spacing'
     ['instagram_unlike_post', { url }, 'unlike_post', { url }],
     ['instagram_undo_repost', { url }, 'undo_repost', { url }],
     ['instagram_unsend_dm', { username: '@Dana', text: 'Hi' }, 'unsend_dm', { username: 'dana', text: 'Hi' }],
+    ['instagram_accept_request', { username: '@Dana' }, 'accept_request', { username: 'dana' }],
+    ['instagram_delete_request', { username: '@Dana' }, 'delete_request', { username: 'dana' }],
   ];
   for (const [name, args, op, expected] of cases) {
     const call = callTool(ctx.env, name, { account: 'BH test', ...args });

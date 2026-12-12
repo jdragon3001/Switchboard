@@ -520,3 +520,44 @@ export async function unsend(p: Page, owner: string, username: string, text: str
   if (all.length > 1 && left.length === 0) throw new Error('unsend_dm: the messages did not load after unsending, so it could not be checked; it was not retried');
   if (count(left) >= before) throw new Error('unsend_dm: the message still shows after unsending; it may or may not have gone, so it was not retried');
 }
+
+// ---------- message requests ----------
+
+const ACCEPT = /^\s*accept\s*$/i;
+export const isRequest = (p: Page, timeoutMs = 1500) => visible(buttonNamed(p.locator('main'), ACCEPT), timeoutMs);
+const messageBox = (p: Page) => p.locator('div[role="textbox"][contenteditable="true"]');
+
+export async function acceptRequest(p: Page, username: string, cache: Map<string, string>): Promise<string | undefined> {
+  await openThread(p, 'accept_request', username, cache);
+  if (!(await isRequest(p, 5000))) {
+    if (await visible(messageBox(p), 3000)) return 'was not a waiting request; the chat is already open';
+    throw new Error('accept_request: found neither an Accept button nor a message box; nothing was changed');
+  }
+  await tap('accept_request', 'the Accept button', buttonNamed(p.locator('main'), ACCEPT));
+  await pause(1500, 2500);
+  // Business accounts are asked which inbox tab the chat goes to.
+  const primary = buttonNamed(p.getByRole('dialog'), 'Primary');
+  if (await visible(primary, 2000)) await primary.filter({ visible: true }).first().click();
+  await pause(1500, 3000);
+  await assertNotBlocked(p);
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  if (!(await visible(messageBox(p), 10_000)) || (await isRequest(p))) {
+    throw new Error('accept_request: the chat still looks like a request; it may or may not have been accepted, so it was not retried');
+  }
+  return undefined;
+}
+
+export async function deleteRequest(p: Page, username: string, cache: Map<string, string>) {
+  const who = handleOf(username);
+  await openThread(p, 'delete_request', who, cache);
+  if (!(await isRequest(p, 5000))) throw new Error('delete_request: this conversation is not a waiting request; nothing was changed');
+  await tap('delete_request', 'the Delete button', buttonNamed(p.locator('main'), 'Delete'));
+  await confirmIfAsked(p, 'Delete');
+  await assertNotBlocked(p);
+  for (const folder of ['requests', 'hidden_requests'] as const) {
+    if ((await inboxRows(p, folder, cache)).some((r) => r.username === who)) {
+      throw new Error('delete_request: the request still shows; it may or may not have been deleted, so it was not retried');
+    }
+  }
+  cache.delete(who);
+}

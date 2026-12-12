@@ -38,7 +38,7 @@ macOS Keychain (service `Switchboard`, accounts `token` and `base_url`).
 `tz` is the Mac's IANA time zone; the Worker uses it for active hours.
 `{"job": null}` or
 ```json
-{ "job": { "id": "jb_…", "account_id": "def", "username": "binaryheart", "op": "read_inbox" | "read_thread" | "send_dm" | "like_post" | "comment" | "post" | "reel" | "story" | "repost" | "unlike_post" | "undo_repost" | "delete_comment" | "delete_post" | "edit_caption" | "delete_story" | "unsend_dm", "args": { } } }
+{ "job": { "id": "jb_…", "account_id": "def", "username": "binaryheart", "op": "read_inbox" | "read_thread" | "send_dm" | "like_post" | "comment" | "post" | "reel" | "story" | "repost" | "unlike_post" | "undo_repost" | "delete_comment" | "delete_post" | "edit_caption" | "delete_story" | "unsend_dm" | "accept_request" | "delete_request", "args": { } } }
 ```
 Taking a job marks it running; the Worker hands each job out once, and only once it is due: the Worker spaces
 actions out itself (see Limits), so the Mac runs every job it gets straight away. Ops and args:
@@ -65,6 +65,8 @@ anything when the target is missing or ambiguous:
 - `edit_caption` `{ "url", "caption" }` → `{ "edited": true }` (replaces the whole caption)
 - `delete_story` `{ "which": "latest" | "all" }` → `{ "deleted": number }`
 - `unsend_dm` `{ "username", "text" }` → `{ "unsent": true }` (the account's own message with exactly this text; newest if several)
+- `accept_request` `{ "username" }` → `{ "accepted": true, "note"?: "…" }` (a note when the chat was already open)
+- `delete_request` `{ "username" }` → `{ "deleted": true }` (only a waiting request, never an accepted chat)
 
 `Media` is `{ "url": "https://…", "kind": "image" | "video" }`. When the URL starts with the Worker's base URL
 (`…/agent/media/<id>`), the Mac must send its device bearer token to download it (the Worker streams the file from

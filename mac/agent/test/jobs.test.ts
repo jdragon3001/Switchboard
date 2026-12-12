@@ -41,6 +41,8 @@ const driver: Driver = {
   editCaption: async (_id, _url, caption) => void calls.push(`edit:${caption.length}`),
   deleteStory: async (_id, which) => (calls.push(`delstory:${which}`), which === 'all' ? 3 : 1),
   unsendDm: async (_id, u, text) => void calls.push(`unsend:${u}:${text}`),
+  acceptRequest: async (_id, u) => (calls.push(`accept:${u}`), undefined),
+  deleteRequest: async (_id, u) => void calls.push(`delete-request:${u}`),
   close: async () => {},
 };
 
@@ -300,6 +302,8 @@ test('undo and edit ops check their arguments and return the contract shapes', a
   job('u5', 'edit_caption', { url: p, caption: 'new' });
   job('u6', 'delete_story', { which: 'all' });
   job('u7', 'unsend_dm', { username: '@Dana', text: 'oops' });
+  job('u8', 'accept_request', { username: '@Dana' });
+  job('u9', 'delete_request', { username: '@Dana' });
   assert.deepEqual(await fake.waitForResult('u1'), { ok: true, result: { unliked: true, note: 'was not liked' } });
   assert.deepEqual(await fake.waitForResult('u2'), { ok: true, result: { undone: true } });
   assert.deepEqual(await fake.waitForResult('u3'), { ok: true, result: { deleted: true } });
@@ -307,12 +311,17 @@ test('undo and edit ops check their arguments and return the contract shapes', a
   assert.deepEqual(await fake.waitForResult('u5'), { ok: true, result: { edited: true } });
   assert.deepEqual(await fake.waitForResult('u6'), { ok: true, result: { deleted: 3 } });
   assert.deepEqual(await fake.waitForResult('u7'), { ok: true, result: { unsent: true } });
+  assert.deepEqual(await fake.waitForResult('u8'), { ok: true, result: { accepted: true } });
+  assert.deepEqual(await fake.waitForResult('u9'), { ok: true, result: { deleted: true } });
+  assert.ok(calls.includes('accept:dana') && calls.includes('delete-request:dana'));
   assert.ok(calls.includes('delcomment:nice') && calls.includes('unsend:dana:oops'));
   for (const [id, op, args] of [
     ['b1', 'delete_story', { which: 'first' }],
     ['b2', 'edit_caption', { url: p }],
     ['b3', 'delete_comment', { url: p }],
     ['b4', 'unsend_dm', { username: 'x' }],
+    ['b6', 'accept_request', {}],
+    ['b7', 'delete_request', {}],
     ['b5', 'delete_post', { url: 'https://example.com/p/abc/' }],
   ] as const) {
     job(id, op, args);

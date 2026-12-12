@@ -227,7 +227,7 @@ export const instagramProvider: Provider = {
     tool({
       name: 'instagram_read_inbox',
       description:
-        'Lists the latest Direct message threads of one Instagram account: display name, username, a preview, and whether unread. Messages from strangers wait in the folder "requests", and ones Instagram suspects are spam in "hidden_requests". Opens no conversation, so nobody is shown "Seen". A group chat has no username.',
+        'Lists the latest Direct message threads of one Instagram account: display name, username, a preview, and whether unread. Messages from strangers wait in the folder "requests", and ones Instagram suspects are spam in "hidden_requests". Opens no conversation, so nobody is shown "Seen". A request must be accepted (instagram_accept_request) before it can be answered. A group chat has no username.',
       kind: 'read',
       input: z.object({
         folder: z.enum(['inbox', 'requests', 'hidden_requests']).default('inbox'),
@@ -447,6 +447,40 @@ export const instagramProvider: Provider = {
           false,
         ),
       run: (ctx, i) => runJob(ctx, 'unsend_dm', i),
+    }),
+    tool({
+      name: 'instagram_accept_request',
+      description:
+        'Accepts one waiting message request, so the chat moves to the inbox and can be answered. The person can then see when their messages are read, see activity status, and call. Instagram has no undo for this.',
+      kind: 'write',
+      input: z.object({ username: handle }),
+      preview: (ctx, i) =>
+        describe(
+          ctx,
+          'accept_request',
+          'Accept an Instagram message request',
+          `From @${i.username}`,
+          [`From: @${i.username}`, 'They will be able to see when you read their messages, and call you.'],
+          false,
+        ),
+      run: (ctx, i) => runJob(ctx, 'accept_request', i),
+    }),
+    tool({
+      name: 'instagram_delete_request',
+      description:
+        'Deletes one waiting message request without accepting it. Cannot be undone. The person is not blocked and can write again.',
+      kind: 'write',
+      input: z.object({ username: handle }),
+      preview: (ctx, i) =>
+        describe(
+          ctx,
+          'delete_request',
+          'Delete an Instagram message request',
+          `From @${i.username}`,
+          [`From: @${i.username}`, 'The request is deleted for good. They are not blocked.'],
+          false,
+        ),
+      run: (ctx, i) => runJob(ctx, 'delete_request', i),
     }),
   ],
 };

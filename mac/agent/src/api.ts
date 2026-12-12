@@ -3,7 +3,7 @@ export interface Job {
   id: string;
   account_id: string;
   username: string;
-  op: 'read_inbox' | 'read_thread' | 'send_dm' | 'like_post' | 'comment' | 'post' | 'reel' | 'story' | 'repost' | 'unlike_post' | 'undo_repost' | 'delete_comment' | 'delete_post' | 'edit_caption' | 'delete_story' | 'unsend_dm';
+  op: 'read_inbox' | 'read_thread' | 'send_dm' | 'like_post' | 'comment' | 'post' | 'reel' | 'story' | 'repost' | 'unlike_post' | 'undo_repost' | 'delete_comment' | 'delete_post' | 'edit_caption' | 'delete_story' | 'unsend_dm' | 'accept_request' | 'delete_request';
   args: Record<string, unknown>;
 }
 

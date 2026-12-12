@@ -37,6 +37,9 @@ export interface Driver {
   editCaption(accountId: string, url: string, caption: string): Promise<void>;
   deleteStory(accountId: string, which: 'latest' | 'all'): Promise<number>;
   unsendDm(accountId: string, username: string, text: string): Promise<void>;
+  // Message requests. Accepting returns a note when there was nothing to accept.
+  acceptRequest(accountId: string, username: string): Promise<string | undefined>;
+  deleteRequest(accountId: string, username: string): Promise<void>;
   close(): Promise<void>;
 }
 

@@ -219,6 +219,18 @@ export function createRunner(o: RunnerOptions) {
           await o.driver.unsendDm(id, handle(username), text.trim());
           return { ok: true, result: { unsent: true } };
         }
+        case 'accept_request': {
+          const username = asString(args.username);
+          if (!username) throw new BadArgs('accept_request: username is required');
+          const note = await o.driver.acceptRequest(id, handle(username));
+          return { ok: true, result: note ? { accepted: true, note } : { accepted: true } };
+        }
+        case 'delete_request': {
+          const username = asString(args.username);
+          if (!username) throw new BadArgs('delete_request: username is required');
+          await o.driver.deleteRequest(id, handle(username));
+          return { ok: true, result: { deleted: true } };
+        }
         default:
           return { ok: false, error: 'unknown op' };
       }

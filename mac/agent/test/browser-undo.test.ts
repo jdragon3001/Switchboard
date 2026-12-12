@@ -31,6 +31,8 @@ const st = {
     { from: 'them', text: 'hey' },
   ],
   stories: ['111', '222', '333'],
+  request: 'waiting' as 'waiting' | 'accepted' | 'deleted',
+  hiddenOpens: false,
 };
 let driver: import('../src/driver.ts').Driver;
 
@@ -84,11 +86,11 @@ const inbox = page(`<main><div role="navigation" aria-label="Thread list"><div r
 ${row('Jack Wilber', 'hey', 700)}${row('Dana Smith', 'hello there', 400)}${row('Sam', 'one', 400)}${row('Sam', 'two', 400)}${row('The Group', 'hi all', 400)}</div>
 <svg aria-label="New message" id="new" width="20" height="20"><rect width="20" height="20"/></svg></main>
 <div role="dialog" id="dlg" style="display:none"><input name="queryBox">
-${['jackw.fan', 'jackw', 'dana'].map((u) => `<div><div>Someone<br>${u}</div><div><input type="checkbox" name="IGDRecipientContactSearchResultCheckbox" data-u="${u}"></div></div>`).join('')}
+${['jackw.fan', 'jackw', 'dana', 'stranger'].map((u) => `<div><div>Someone<br>${u}</div><div><input type="checkbox" name="IGDRecipientContactSearchResultCheckbox" data-u="${u}"></div></div>`).join('')}
 <div role="button" id="chat">Chat</div></div>`, `
 fetch('/api/graphql');
 $('new').onclick=()=>{$('dlg').style.display='block'};
-$('chat').onclick=()=>{location.href='/direct/t/'+({'jackw.fan':3,jackw:1,dana:2})[document.querySelector('input:checked').dataset.u]+'/'};`);
+$('chat').onclick=()=>{location.href='/direct/t/'+({'jackw.fan':3,jackw:1,dana:2,stranger:4})[document.querySelector('input:checked').dataset.u]+'/'};`);
 
 // What the live page loads to draw its list (2026-12-11), one JSON answer per line.
 const threadData = (list: [title: string, snippet: string, key: number, ...users: string[]][]) =>
@@ -100,20 +102,24 @@ const inboxData = threadData([
   ['Jack Wilber', 'hey', 1, 'jackw'], ['Dana Smith', 'hello there', 2, 'dana'], ['Sam', 'one', 7, 'sam.a'], ['Sam', 'two', 8, 'sam.b'],
   ['The Group', 'hi all', 9, 'dana', 'jackw'],
 ]);
-const requests = page(`<main><div role="navigation" aria-label="Thread list"><div role="button" style="width:399px;height:72px">Hidden Requests</div>
-${row('A Stranger', 'buy this', 700)}</div></main>`, "fetch('/api/graphql?requests')");
+const requests = () => page(`<main><div role="navigation" aria-label="Thread list"><div role="button" style="width:399px;height:72px">Hidden Requests</div>
+${st.request === 'waiting' ? row('A Stranger', 'buy this', 700) : ''}</div><div role="button">Delete 1</div></main>`, "fetch('/api/graphql?requests')");
 
 const LONG = 'a long message from them that reaches well past the middle of the whole page';
 const thread = (n: string) => {
   const user = { 1: 'jackw', 2: 'dana', 3: 'jackw.fan', 4: 'stranger' }[n] ?? '';
+  const waiting = n === '4' && st.request === 'waiting';
   const msgs = n === '1' ? st.dm1 : [{ from: 'them', text: LONG }, { from: 'me', text: 'ok' }];
   return page(`<main style="display:flex;width:1200px"><div style="width:400px">list</div><div role="group" style="width:800px">
 <a href="/${user}/" aria-label="Open the profile page of ${user}">${user}</a>
 ${msgs.map((m, i) => `<div class="line" data-i="${i}" style="display:flex;justify-content:${m.from === 'me' ? 'flex-end' : 'flex-start'}"><div role="article" aria-roledescription="message" style="width:${m.text === LONG ? 600 : 200}px"><div dir="auto">${m.text}</div></div>
 <div role="button" aria-label="See more options for message from ${m.from === 'me' ? 'igtestuser' : user}" class="mo" style="opacity:0;width:10px;height:10px;order:-1"></div></div>`).join('')}
-${n === '4' ? '<div role="button">Accept</div>' : ''}<div id="new"></div><div role="textbox" contenteditable="true" id="box" style="width:300px;height:20px"></div><input type="file" id="file"><div id="chip"></div>
+${waiting ? '<div role="button">Delete 1</div><div role="button">Block</div><div role="button" id="rdel">Delete</div><div role="button" id="racc">Accept</div>' : ''}<div id="new"></div><div role="textbox" contenteditable="true" id="box" style="width:300px;height:20px${waiting ? ';display:none' : ''}"></div><input type="file" id="file"><div id="chip"></div>
 <div role="button" id="send"><svg aria-label="Send" width="10" height="10"><rect width="10" height="10"/></svg></div></div></main>
-${dialogs('<div role="button" id="fwd">Forward</div><div role="button" id="uns"><svg width="10" height="10"><title>Unsend</title></svg>Unsend</div>', 'Unsend', '')}`, `
+${dialogs('<div role="button" id="fwd">Forward</div><div role="button" id="uns"><svg width="10" height="10"><title>Unsend</title></svg>Unsend</div>', 'Unsend', '')}
+<div role="dialog" id="rconf" style="display:none">Delete chat?<div role="button" id="rcv">Delete</div></div><div role="dialog" id="rtab" style="display:none"><div role="button" id="rpri">Primary</div><div role="button">General</div></div>`, `
+if($('racc')){$('racc').onclick=()=>{$('rtab').style.display='block'};$('rpri').onclick=()=>{$('rtab').style.display='none';log({ev:'request',to:'accepted'})};
+$('rdel').onclick=()=>{$('rconf').style.display='block'};$('rcv').onclick=()=>{$('rconf').style.display='none';log({ev:'request',to:'deleted'})}}
 let idx=-1;
 const add=(h,failed)=>{$('new').insertAdjacentHTML('beforeend','<div style="display:flex;justify-content:flex-end"><div role="article" aria-roledescription="message" style="width:200px">'+h+'</div></div>'+(failed?'<div>Failed to send</div>':''))};
 $('box').onkeydown=(e)=>{if(e.key!=='Enter'||e.shiftKey)return;e.preventDefault();const t=$('box').innerText;$('box').innerText='';if(t!=='vanish')add(t,t==='refuse me')};
@@ -156,6 +162,7 @@ before(async () => {
           if (e.ev === 'delete-post') st.deleted = true;
           if (e.ev === 'caption') st.caption = e.text;
           if (e.ev === 'delete-comment') st.comments.splice(e.i, 1);
+          if (e.ev === 'request') st.request = e.to;
           if (e.ev === 'unsend') st.dm1.splice(e.i, 1);
           if (e.ev === 'delete-story') st.stories = st.stories.filter((s) => s !== e.id);
           return route.fulfill({ status: 200, body: 'ok' });
@@ -165,8 +172,8 @@ before(async () => {
         if (path === '/p/own/') return html(ownPost());
         if (path === '/p/theirs/') return html(theirPost);
         if (path === '/direct/inbox/') return html(inbox);
-        if (path === '/direct/requests/') return html(requests);
-        if (path === '/direct/requests/hidden/') return html(page('<main><div role="navigation" aria-label="Thread list">Messages</div></main>', "history.replaceState(null,'','/direct/inbox/')"));
+        if (path === '/direct/requests/') return html(requests());
+        if (path === '/direct/requests/hidden/') return html(page('<main><div role="navigation" aria-label="Thread list">Messages</div></main>', st.hiddenOpens ? '' : "history.replaceState(null,'','/direct/inbox/')"));
         if (path === '/api/graphql') {
           const body = url.search ? threadData([['A Stranger', 'buy this', 4, 'stranger']]) : inboxData;
           return route.fulfill({ status: 200, contentType: 'text/javascript', body });
@@ -258,6 +265,18 @@ test('message requests are listed and read; a reply is refused until the request
   await assert.rejects(driver.sendDm('acct', 'stranger', 'hi'), /have not accepted.*Nothing was sent/);
   // A folder that did not open is an error, never an empty or wrong list.
   await assert.rejects(driver.readInbox('acct', 10, 'hidden_requests'), /did not open that folder/);
+});
+
+test('a request is deleted or accepted only while it waits, and never touches an open chat', { skip }, async () => {
+  st.hiddenOpens = true;
+  await driver.deleteRequest('acct', 'stranger');
+  assert.equal(st.request, 'deleted');
+  st.request = 'waiting';
+  assert.equal(await driver.acceptRequest('acct', '@Stranger'), undefined);
+  assert.equal(st.request, 'accepted');
+  assert.match((await driver.acceptRequest('acct', 'stranger')) ?? '', /already open/);
+  await assert.rejects(driver.deleteRequest('acct', 'stranger'), /not a waiting request; nothing was changed/);
+  assert.equal(events.filter((e) => e.ev === 'request').length, 2);
 });
 
 test('send_dm confirms the message shows, and never claims a refused message or picture was sent', { skip }, async () => {
