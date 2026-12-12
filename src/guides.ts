@@ -52,7 +52,7 @@ export function slackManifest(host: string): string {
   return [
     'display_information:',
     '  name: Switchboard',
-    '  description: Read-only access to your Slack for Claude, through your own Switchboard server.',
+    '  description: Your Slack for Claude, through your own Switchboard server.',
     'oauth_config:',
     '  redirect_urls:',
     `    - https://${host}/callback/slack`,
@@ -195,7 +195,8 @@ export function guideFor(id: string, at: Place): Guide | undefined {
           ],
         },
         notes: [
-          'Switchboard signs in as you, so Claude can read what you can read, including your DMs. It cannot post: `slack_prepare_message` only drafts text for you to paste.',
+          'Switchboard signs in as you, so Claude can read what you can read, including your DMs, and what it sends appears as sent by you. Whether a message goes out at once, waits for your approval, or is refused depends on the mode in **Settings**.',
+          'Connected Slack before Claude could send messages? Open your app at [api.slack.com/apps](https://api.slack.com/apps), then **App Manifest**, replace everything with the manifest above and click **Save Changes**. Then click **Reconnect** on each workspace here. Until then, reading keeps working and sending is refused.',
           'Slack connects only through an `https` address, so connect Slack on your deployed Switchboard, not on `localhost`.',
         ],
         problems: [
@@ -221,7 +222,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
     case 'notion':
       return {
         intro:
-          'Connects a Notion workspace with a personal access token: a key that reads everything you can see in that workspace, including pages added later. There is nothing to share page by page. Repeat for each workspace.',
+          'Connects a Notion workspace with a personal access token: a key that reaches everything you can see in that workspace, including pages added later. There is nothing to share page by page. Repeat for each workspace.',
         each: {
           title: 'Connect each Notion workspace',
           steps: [
@@ -242,9 +243,9 @@ export function guideFor(id: string, at: Place): Guide | undefined {
           ],
         },
         notes: [
-          "The token sees what you see: every page you can open in that workspace, and nothing you can't. Switchboard only reads Notion, but the token itself could also edit, so keep it as private as a password.",
+          "The token sees what you see: every page you can open in that workspace, and nothing you can't. Claude can read those pages, and create, edit, comment on and trash them, following the mode in **Settings**. Keep the token as private as a password.",
           'The token expires on the date you chose. Switchboard then marks the account **Needs reconnect**: make a new token, remove the account from its **•••** menu (hover the account to see it), and add it again.',
-          'Want Claude to see only some pages? Use a connection instead: at [developer connections](https://app.notion.com/developers/connections), click **New connection**, tick only **Read content**, pick the pages under **Content access**, and paste its **API token** here.',
+          'Want Claude to see only some pages? Use a connection instead: at [developer connections](https://app.notion.com/developers/connections), click **New connection**, tick **Read content** (and the insert, update and comment boxes if Claude may change things), pick the pages under **Content access**, and paste its **API token** here.',
         ],
         problems: [
           {
@@ -265,7 +266,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
     case 'linear':
       return {
         intro:
-          'Connects a Linear workspace with a read-only personal API key. A key works in one workspace only, so repeat for each workspace.',
+          'Connects a Linear workspace with a personal API key. A key works in one workspace only, so repeat for each workspace.',
         each: {
           title: 'Connect each Linear workspace',
           steps: [
@@ -274,7 +275,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
               'Open **Settings** → **Account** → **Security & access** ([link](https://linear.app/settings/account/security)), and find **Personal API keys**.',
             ),
             s(
-              'Create a new key named `Switchboard`. Limit it to the **Read** permission, and give it access to all teams, or only the teams Claude may see.',
+              'Create a new key named `Switchboard`. Give it the **Read** and **Write** permissions (only **Read** if Claude must never change anything), and give it access to all teams, or only the teams Claude may see.',
             ),
             s('Copy the key straight away: Linear shows it only once. It starts with `lin_api_`.'),
             s(
@@ -283,7 +284,8 @@ export function guideFor(id: string, at: Place): Guide | undefined {
           ],
         },
         notes: [
-          'Claude can search issues, read them with their comments, and look at images attached to them. It cannot change anything in Linear.',
+          'Claude can search and read issues, create and change them, comment, and reach projects, cycles and documents. Changes follow the mode in **Settings**.',
+          'Connected Linear with a read-only key? Make a new key with **Read** and **Write**, then add it here under the same name. It replaces the old one.',
         ],
         problems: [
           {

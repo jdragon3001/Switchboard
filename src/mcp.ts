@@ -318,7 +318,9 @@ const readOnly = () =>
 function missingScopes(p: Provider, a: repo.Account): ToolError | undefined {
   if (p.auth.kind !== 'oauth2') return undefined;
   const has = new Set((a.scopes ?? '').split(/[\s,]+/));
-  if (p.auth.scopes.filter((s) => s.startsWith('https://')).every((s) => has.has(s))) return undefined;
+  // Google reports these three under other names.
+  const plain = new Set(['openid', 'email', 'profile']);
+  if (p.auth.scopes.every((s) => plain.has(s) || has.has(s))) return undefined;
   return new ToolError(
     'needs_reauth',
     `The ${p.displayName} account "${a.label}" was connected with less access than this needs. Nothing was changed. Ask the owner to open Switchboard's admin page and click Reconnect, leaving every box ticked.`,

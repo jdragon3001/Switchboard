@@ -66,7 +66,7 @@ Connects any number of Slack workspaces. You create one Slack app once, from a r
    ```
    display_information:
      name: Switchboard
-     description: Read-only access to your Slack for Claude, through your own Switchboard server.
+     description: Your Slack for Claude, through your own Switchboard server.
    oauth_config:
      redirect_urls:
        - https://<host>/callback/slack
@@ -82,6 +82,26 @@ Connects any number of Slack workspaces. You create one Slack app once, from a r
          - mpim:history
          - mpim:read
          - users:read
+         - users:read.email
+         - chat:write
+         - im:write
+         - mpim:write
+         - channels:write
+         - groups:write
+         - files:read
+         - files:write
+         - reactions:read
+         - reactions:write
+         - pins:read
+         - pins:write
+         - bookmarks:read
+         - bookmarks:write
+         - reminders:read
+         - reminders:write
+         - canvases:read
+         - canvases:write
+         - users.profile:read
+         - users.profile:write
    settings:
      org_deploy_enabled: false
      socket_mode_enabled: false
@@ -99,7 +119,8 @@ Connects any number of Slack workspaces. You create one Slack app once, from a r
 3. Under **Where do you want to use Switchboard?**, pick the workspace. Slack notes **App not approved by Slack**; that is expected, because the app is your own.
 4. Click **Allow**. You are back on Switchboard with the workspace marked **Active**.
 
-- Switchboard signs in as you, so Claude can read what you can read, including your DMs. It cannot post: `slack_prepare_message` only drafts text for you to paste.
+- Switchboard signs in as you, so Claude can read what you can read, including your DMs, and what it sends appears as sent by you. Whether a message goes out at once, waits for your approval, or is refused depends on the mode in **Settings**.
+- Connected Slack before Claude could send messages? Open your app at [api.slack.com/apps](https://api.slack.com/apps), then **App Manifest**, replace everything with the manifest above and click **Save Changes**. Then click **Reconnect** on each workspace here. Until then, reading keeps working and sending is refused.
 - Slack connects only through an `https` address, so connect Slack on your deployed Switchboard, not on `localhost`.
 
 ### If something goes wrong
@@ -111,7 +132,7 @@ Connects any number of Slack workspaces. You create one Slack app once, from a r
 
 ## Notion
 
-Connects a Notion workspace with a personal access token: a key that reads everything you can see in that workspace, including pages added later. There is nothing to share page by page. Repeat for each workspace.
+Connects a Notion workspace with a personal access token: a key that reaches everything you can see in that workspace, including pages added later. There is nothing to share page by page. Repeat for each workspace.
 
 ### Connect each Notion workspace
 
@@ -122,9 +143,9 @@ Connects a Notion workspace with a personal access token: a key that reads every
 5. Copy the token straight away. Notion shows it only once.
 6. On Switchboard's Accounts page, type a name in the Notion card, such as the workspace's name, paste the token, and click **Add Notion**.
 
-- The token sees what you see: every page you can open in that workspace, and nothing you can't. Switchboard only reads Notion, but the token itself could also edit, so keep it as private as a password.
+- The token sees what you see: every page you can open in that workspace, and nothing you can't. Claude can read those pages, and create, edit, comment on and trash them, following the mode in **Settings**. Keep the token as private as a password.
 - The token expires on the date you chose. Switchboard then marks the account **Needs reconnect**: make a new token, remove the account from its **•••** menu (hover the account to see it), and add it again.
-- Want Claude to see only some pages? Use a connection instead: at [developer connections](https://app.notion.com/developers/connections), click **New connection**, tick only **Read content**, pick the pages under **Content access**, and paste its **API token** here.
+- Want Claude to see only some pages? Use a connection instead: at [developer connections](https://app.notion.com/developers/connections), click **New connection**, tick **Read content** (and the insert, update and comment boxes if Claude may change things), pick the pages under **Content access**, and paste its **API token** here.
 
 ### If something goes wrong
 
@@ -134,17 +155,18 @@ Connects a Notion workspace with a personal access token: a key that reads every
 
 ## Linear
 
-Connects a Linear workspace with a read-only personal API key. A key works in one workspace only, so repeat for each workspace.
+Connects a Linear workspace with a personal API key. A key works in one workspace only, so repeat for each workspace.
 
 ### Connect each Linear workspace
 
 1. In Linear, switch to the workspace you want, using the workspace menu at the top left.
 2. Open **Settings** → **Account** → **Security & access** ([link](https://linear.app/settings/account/security)), and find **Personal API keys**.
-3. Create a new key named `Switchboard`. Limit it to the **Read** permission, and give it access to all teams, or only the teams Claude may see.
+3. Create a new key named `Switchboard`. Give it the **Read** and **Write** permissions (only **Read** if Claude must never change anything), and give it access to all teams, or only the teams Claude may see.
 4. Copy the key straight away: Linear shows it only once. It starts with `lin_api_`.
 5. On Switchboard's Accounts page, type a name in the Linear card, such as the workspace's name, paste the key, and click **Add Linear**.
 
-- Claude can search issues, read them with their comments, and look at images attached to them. It cannot change anything in Linear.
+- Claude can search and read issues, create and change them, comment, and reach projects, cycles and documents. Changes follow the mode in **Settings**.
+- Connected Linear with a read-only key? Make a new key with **Read** and **Write**, then add it here under the same name. It replaces the old one.
 
 ### If something goes wrong
 

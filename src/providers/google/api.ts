@@ -2,7 +2,7 @@
 // documents: google_discover shows what exists, google_read calls any GET method, google_write any other.
 import { z } from 'zod';
 import { b64Utf8, truncate, untrusted } from '../../text.ts';
-import { type CallCtx, ImageResult, ToolError, tool } from '../kit.ts';
+import { type CallCtx, ImageResult, inFull, ToolError, tool } from '../kit.ts';
 
 const SERVICES = {
   gmail: 'v1',
@@ -199,7 +199,7 @@ const describeCall = (i: {
   [
     `Google ${i.service}: ${i.method}`,
     Object.keys(i.params).length ? `Parameters: ${JSON.stringify(i.params)}` : '',
-    i.body !== undefined ? `Body: ${truncate(JSON.stringify(i.body, null, 2), 3000)}` : '',
+    i.body !== undefined ? `Body: ${inFull(i.body)}` : '',
   ]
     .filter(Boolean)
     .join('\n');

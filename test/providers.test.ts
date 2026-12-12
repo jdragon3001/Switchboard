@@ -3,13 +3,18 @@ import { test } from 'node:test';
 import { sha256 } from '../src/crypto.ts';
 import * as repo from '../src/db.ts';
 import { callTool, listTools } from '../src/mcp.ts';
-import { GOOGLE_API_SCOPES } from '../src/providers/google/index.ts';
+import { PROVIDERS } from '../src/providers/index.ts';
 import { instagramProvider } from '../src/providers/instagram.ts';
 import { CallCtx } from '../src/providers/kit.ts';
 import { INSTAGRAM_LIMITS, saveLimits } from '../src/providers/limits.ts';
 import { json, type Route, setup } from './helpers.ts';
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
+
+const scopesOf = (provider: string) => {
+  const auth = PROVIDERS.find((p) => p.id === provider)?.auth;
+  return auth?.kind === 'oauth2' ? auth.scopes.join(' ') : '';
+};
 
 async function addAccount(ctx: Ctx, provider: string, label: string, cred: repo.Credential) {
   const id = `${provider}-${label}`;
@@ -22,7 +27,7 @@ async function addAccount(ctx: Ctx, provider: string, label: string, cred: repo.
       label,
       external_id: `ext-${label}`,
       display_name: `${label}@example.com`,
-      scopes: GOOGLE_API_SCOPES.join(' '),
+      scopes: scopesOf(provider),
     },
     cred.api_key ? 'api_key' : 'oauth2',
     cred,
@@ -422,14 +427,136 @@ test('a revoked Slack token marks the workspace needs_reauth', async () => {
   assert.match(r.text, /^needs_reauth/);
 });
 
-test('slack_prepare_message posts nothing', async () => {
-  const ctx = await setup([slackApi]);
+/** Slack that also takes changes, and keeps what it was sent. */
+function writableSlack() {
+  const posts: { method: string; body: URLSearchParams }[] = [];
+  const route: Route = async (req) => {
+    const u = new URL(req.url);
+    if (u.host === 'files.slack.com') {
+      posts.push({ method: 'upload', body: new URLSearchParams({ file: await req.text() }) });
+      return new Response('OK - 5');
+    }
+    if (u.host !== 'slack.com') return;
+    const method = u.pathname.replace('/api/', '');
+    if (method === 'files.getUploadURLExternal')
+      return json({ ok: true, upload_url: 'https://files.slack.com/upload/v1/x', file_id: 'F1' });
+    if (method === 'conversations.replies')
+      return json({
+        ok: true,
+        messages: [
+          { ts: '1600000000.000001', user: 'U1', text: 'start of the thread' },
+          { ts: u.searchParams.get('ts'), user: 'U1', text: 'old words' },
+        ],
+      });
+    if (method === 'users.list')
+      return json({
+        ok: true,
+        members: [
+          { id: 'U1234567', real_name: 'Ana Lima', profile: { email: 'ana@x.test' } },
+          { id: 'U7654321', real_name: 'Ana Gone', deleted: true },
+        ],
+      });
+    if (req.method !== 'POST') return slackApi(req);
+    posts.push({ method, body: new URLSearchParams(await req.text()) });
+    if (method === 'conversations.open') return json({ ok: true, channel: { id: 'D999999' } });
+    return json({ ok: true, ts: '1700000001.000200', channel: 'C111111' });
+  };
+  return { posts, route };
+}
+
+const sent = (posts: { method: string; body: URLSearchParams }[]) =>
+  posts.map((p) => [p.method, Object.fromEntries(p.body)]);
+
+test('slack_send_message posts once to a channel, a thread or a person', async () => {
+  const { posts, route } = writableSlack();
+  const ctx = await setup([route]);
   await addAccount(ctx, 'slack', 'acme', { access_token: 'xoxp-1' });
-  const r = out(
-    await callTool(ctx.env, 'slack_prepare_message', { account: 'acme', channel: 'general', text: 'hello' }),
+  await repo.setMode(ctx.env.db, 'auto');
+  const send = (args: object) => callTool(ctx.env, 'slack_send_message', { account: 'acme', ...args });
+
+  const r = out(await send({ to: '#general', text: '**hi**', thread_ts: '1700000000.000100' }));
+  assert.equal(r.data.ts, '1700000001.000200');
+  assert.match(r.data.summary, /to #general, in a thread/);
+  const people = out(await callTool(ctx.env, 'slack_find_people', { account: 'acme', query: 'ana' }));
+  assert.deepEqual(
+    people.data.people.map((p: { id: string }) => p.id),
+    ['U1234567'],
   );
-  assert.equal(r.data.channel_id, 'C111111');
-  assert.ok(ctx.calls.every((c) => !c.url.includes('chat.postMessage')));
+  assert.match(out(await send({ to: 'U1234567', text: 'yo' })).data.summary, /a DM with Ana Lima/);
+  assert.deepEqual(sent(posts), [
+    ['chat.postMessage', { channel: 'C111111', markdown_text: '**hi**', thread_ts: '1700000000.000100' }],
+    ['conversations.open', { users: 'U1234567' }],
+    ['chat.postMessage', { channel: 'D999999', markdown_text: 'yo' }],
+  ]);
+});
+
+test('a Slack send that fails is not tried again', async () => {
+  let tries = 0;
+  const ctx = await setup([
+    (req) => {
+      if (!req.url.endsWith('chat.postMessage')) return slackApi(req);
+      tries++;
+      return new Response('oops', { status: 500 });
+    },
+  ]);
+  await addAccount(ctx, 'slack', 'acme', { access_token: 'xoxp-1' });
+  await repo.setMode(ctx.env.db, 'auto');
+  const r = out(await callTool(ctx.env, 'slack_send_message', { account: 'acme', to: 'general', text: 'x' }));
+  assert.match(r.text, /^upstream_error/);
+  assert.equal(tries, 1);
+});
+
+test('deleting a Slack message shows the owner which one, and uploads go in three steps', async () => {
+  const { posts, route } = writableSlack();
+  const ctx = await setup([route]);
+  const id = await addAccount(ctx, 'slack', 'acme', { access_token: 'xoxp-1' });
+  const a = (await repo.getAccount(ctx.env.db, id)) as repo.Account;
+  const slack = PROVIDERS.find((p) => p.id === 'slack') as (typeof PROVIDERS)[number];
+  const preview = await slack.tools
+    .find((t) => t.name === 'slack_delete_message')
+    ?.preview?.(new CallCtx(ctx.env, slack, a), { channel: 'general', ts: '1700000000.000100' });
+  assert.match(preview?.details ?? '', /In: #general\n\nAna Lima: old words/);
+  assert.equal(posts.length, 0, 'a preview changes nothing');
+
+  await repo.setMode(ctx.env.db, 'auto');
+  const r = out(
+    await callTool(ctx.env, 'slack_upload_file', {
+      account: 'acme',
+      to: 'general',
+      filename: 'a.txt',
+      base64: btoa('hello'),
+    }),
+  );
+  assert.equal(r.data.file_id, 'F1');
+  assert.deepEqual(sent(posts), [
+    ['upload', { file: 'hello' }],
+    ['files.completeUploadExternal', { files: '[{"id":"F1","title":"a.txt"}]', channel_id: 'C111111' }],
+  ]);
+});
+
+test('slack_read cannot change anything, slack_write cannot touch the sign-in', async () => {
+  const { posts, route } = writableSlack();
+  const ctx = await setup([route]);
+  await addAccount(ctx, 'slack', 'acme', { access_token: 'xoxp-1' });
+  await repo.setMode(ctx.env.db, 'auto');
+  const call = async (tool: string, method: string, params = {}) =>
+    out(await callTool(ctx.env, tool, { account: 'acme', method, params })).text;
+  assert.match(await call('slack_read', 'chat.delete'), /^invalid_input: .*use slack_write/);
+  assert.match(await call('slack_read', 'conversations.open'), /^invalid_input/);
+  assert.match(await call('slack_write', 'auth.revoke'), /^not_supported/);
+  assert.equal(posts.length, 0);
+  await call('slack_write', 'reactions.add', { channel: '#general', name: 'tada', timestamp: '1.2' });
+  assert.deepEqual(sent(posts), [['reactions.add', { channel: 'C111111', name: 'tada', timestamp: '1.2' }]]);
+});
+
+test('a Slack workspace connected with read-only access still reads, and must reconnect to send', async () => {
+  const ctx = await setup([slackApi]);
+  const id = await addAccount(ctx, 'slack', 'old', { access_token: 'xoxp-1' });
+  await ctx.env.db.run('UPDATE accounts SET scopes = ? WHERE id = ?', 'search:read channels:read', id);
+  const send = await callTool(ctx.env, 'slack_send_message', { account: 'old', to: 'general', text: 'x' });
+  assert.match(out(send).text, /^needs_reauth: .*less access/);
+  const read = await callTool(ctx.env, 'slack_read_channel', { account: 'old', channel: 'general' });
+  assert.equal(out(read).isError, false);
 });
 
 // ---------- Notion and Linear ----------
@@ -530,6 +657,260 @@ test('linear_search_issues sends the key without Bearer and builds the filter', 
       { assignee: { isMe: { eq: true } } },
     ],
   });
+});
+
+const HEX = '0123456789abcdef0123456789abcdef';
+const UUID = '01234567-89ab-cdef-0123-456789abcdef';
+
+function fakeNotion() {
+  const changes: { call: string; body: unknown }[] = [];
+  const route: Route = async (req) => {
+    const u = new URL(req.url);
+    if (u.host !== 'api.notion.com') return;
+    const path = u.pathname.replace('/v1', '');
+    if (req.method !== 'GET') {
+      const text = await req.text();
+      changes.push({ call: `${req.method} ${path}`, body: text ? JSON.parse(text) : undefined });
+      return json({ object: 'page', id: 'new', url: 'https://notion.so/new' });
+    }
+    if (path === `/databases/${UUID}`) return json({ data_sources: [{ id: 'ds-1' }] });
+    if (path === '/data_sources/ds-1')
+      return json({
+        title: [{ plain_text: 'Tasks' }],
+        properties: {
+          Name: { type: 'title' },
+          Status: { type: 'status' },
+          Due: { type: 'date' },
+          Tags: { type: 'multi_select' },
+          Total: { type: 'formula' },
+        },
+      });
+    if (path === `/pages/${UUID}`)
+      return json({
+        object: 'page',
+        id: UUID,
+        properties: {
+          Name: { type: 'title', title: [{ plain_text: 'Ship it' }] },
+          Status: { type: 'status', status: { name: 'Todo' } },
+        },
+      });
+    if (path === '/blocks/b1')
+      return json({ id: 'b1', type: 'paragraph', paragraph: { rich_text: [{ plain_text: 'Old line' }] } });
+    if (path === '/comments')
+      return json({ results: [{ discussion_id: 'd1', rich_text: [{ plain_text: 'Why?' }] }] });
+  };
+  return { changes, route };
+}
+
+test('notion_create_page adds a database row from plain values, and refuses an unknown property', async () => {
+  const { changes, route } = fakeNotion();
+  const ctx = await setup([route]);
+  await addAccount(ctx, 'notion', 'work', { api_key: 'ntn_x' });
+  await repo.setMode(ctx.env.db, 'auto');
+  const create = async (properties: object) =>
+    out(
+      await callTool(ctx.env, 'notion_create_page', {
+        account: 'work',
+        parent: 'database',
+        parent_id: HEX,
+        title: 'New',
+        properties,
+        content: '# Hi',
+      }),
+    );
+  assert.match((await create({ Owner: 'x' })).text, /^invalid_input: There is no property "Owner".*Status/);
+  assert.match((await create({ Total: 3 })).text, /^invalid_input: "Total" is a formula/);
+  assert.equal(changes.length, 0);
+  const r = await create({ status: 'Todo', Due: '2026-01-15', Tags: ['a', 'b'] });
+  assert.match(r.data.summary, /"New" in the database "Tasks"/);
+  assert.deepEqual(changes, [
+    {
+      call: 'POST /pages',
+      body: {
+        parent: { type: 'data_source_id', data_source_id: 'ds-1' },
+        properties: {
+          Status: { status: { name: 'Todo' } },
+          Due: { date: { start: '2026-01-15' } },
+          Tags: { multi_select: [{ name: 'a' }, { name: 'b' }] },
+          Name: { title: [{ text: { content: 'New' } }] },
+        },
+        markdown: '# Hi',
+        markdown_version: 'v2',
+      },
+    },
+  ]);
+});
+
+test('Notion pages can be changed, edited, commented on and trashed', async () => {
+  const { changes, route } = fakeNotion();
+  const ctx = await setup([route]);
+  await addAccount(ctx, 'notion', 'work', { api_key: 'ntn_x' });
+  await repo.setMode(ctx.env.db, 'auto');
+  const call = async (tool: string, args: object) =>
+    out(await callTool(ctx.env, tool, { account: 'work', page_id: HEX, ...args }));
+  await call('notion_update_page', { properties: { Status: 'Done' } });
+  await call('notion_update_page', { in_trash: true });
+  await call('notion_edit_content', { add: 'more' });
+  await call('notion_edit_content', { replace: [{ old: 'a', new: 'b' }] });
+  await call('notion_comment', { text: 'nice' });
+  assert.match(
+    (await call('notion_edit_content', { add: 'x', replace_everything: 'y' })).text,
+    /exactly one/,
+  );
+  assert.deepEqual(changes, [
+    { call: `PATCH /pages/${UUID}`, body: { properties: { Status: { status: { name: 'Done' } } } } },
+    { call: `PATCH /pages/${UUID}`, body: { in_trash: true } },
+    {
+      call: `PATCH /pages/${UUID}/markdown`,
+      body: {
+        markdown_version: 'v2',
+        type: 'insert_content',
+        insert_content: { content: 'more', position: { type: 'end' } },
+      },
+    },
+    {
+      call: `PATCH /pages/${UUID}/markdown`,
+      body: {
+        markdown_version: 'v2',
+        type: 'update_content',
+        update_content: { content_updates: [{ old_str: 'a', new_str: 'b' }] },
+      },
+    },
+    {
+      call: 'POST /comments',
+      body: { parent: { page_id: UUID }, markdown: 'nice', markdown_version: 'v2' },
+    },
+  ]);
+});
+
+test('notion_read only GETs, and neither generic tool leaves the Notion API', async () => {
+  const { changes, route } = fakeNotion();
+  const ctx = await setup([route]);
+  await addAccount(ctx, 'notion', 'work', { api_key: 'ntn_x' });
+  await repo.setMode(ctx.env.db, 'auto');
+  const read = async (path: string) =>
+    out(await callTool(ctx.env, 'notion_read', { account: 'work', path })).text;
+  assert.match(await read('/comments?block_id=x'), /results/);
+  for (const bad of ['//evil.test/x', '/../../x', '/a/../../../x', '/oauth/token', '@evil.test/'])
+    assert.match(await read(bad), /^invalid_input/, bad);
+  const del = { account: 'work', method: 'DELETE', path: '/blocks/b1' };
+  const deleted = out(await callTool(ctx.env, 'notion_write', del));
+  assert.match(deleted.data.summary, /on block "Old line"/);
+  const long = { account: 'work', method: 'PATCH', path: '/blocks/b1', body: { x: 'y'.repeat(60_000) } };
+  assert.match(out(await callTool(ctx.env, 'notion_write', long)).text, /too much for the owner to check/);
+  const reply = { account: 'work', page_id: HEX, text: 'hi', discussion_id: 'elsewhere' };
+  assert.match(out(await callTool(ctx.env, 'notion_comment', reply)).text, /not on this page/);
+  assert.deepEqual(changes, [{ call: 'DELETE /blocks/b1', body: undefined }]);
+  assert.ok(ctx.calls.every((c) => new URL(c.url).pathname.startsWith('/v1/')));
+});
+
+function fakeLinear(refuse = false) {
+  const mutations: { query: string; variables: unknown }[] = [];
+  const team = {
+    id: 't1',
+    key: 'ENG',
+    name: 'Engineering',
+    states: {
+      nodes: [
+        { id: 's1', name: 'Todo' },
+        { id: 's2', name: 'Done' },
+      ],
+    },
+  };
+  const issue = { id: 'i1', identifier: 'ENG-1', title: 'Bug', url: 'https://l/1', updatedAt: 'now', team };
+  const route: Route = async (req) => {
+    if (!req.url.includes('api.linear.app')) return;
+    const { query, variables } = (await req.json()) as { query: string; variables: { n?: string } };
+    if (/^\s*mutation/.test(query)) {
+      if (refuse) return json({ errors: [{ message: 'Invalid scope: `write` required' }] });
+      mutations.push({ query, variables });
+      return json({
+        data: {
+          issueCreate: { issue },
+          issueUpdate: { issue },
+          commentCreate: { comment: { id: 'c1', url: 'https://l/c1' } },
+          issueDelete: { success: true },
+        },
+      });
+    }
+    return json({
+      data: {
+        teams: { nodes: [team] },
+        issue,
+        users: { nodes: [{ id: 'u1', name: 'Ana Lima' }] },
+        issueLabels: {
+          nodes:
+            variables.n === 'bug'
+              ? [
+                  { id: 'other', name: 'Bug', team: { id: 't2' } },
+                  { id: 'l1', name: 'Bug', team: null },
+                ]
+              : [],
+        },
+      },
+    });
+  };
+  return { mutations, route };
+}
+
+test('Linear issues are created and changed by name, and wrong names fail first', async () => {
+  const { mutations, route } = fakeLinear();
+  const ctx = await setup([route]);
+  await addAccount(ctx, 'linear', 'work', { api_key: 'lin_api_x' });
+  await repo.setMode(ctx.env.db, 'auto');
+  const call = async (tool: string, args: object) =>
+    out(await callTool(ctx.env, tool, { account: 'work', ...args }));
+  assert.match((await call('linear_create_issue', { team: 'ops', title: 'x' })).text, /No team "ops".*ENG/);
+  assert.match((await call('linear_update_issue', { issue: 'ENG-1', state: 'Gone' })).text, /Todo, Done/);
+  assert.match(
+    (await call('linear_update_issue', { issue: 'ENG-1', labels: ['nope'] })).text,
+    /no label "nope"/,
+  );
+  assert.match((await call('linear_update_issue', { issue: 'ENG-1' })).text, /at least one field/);
+  assert.equal(mutations.length, 0);
+
+  await call('linear_create_issue', {
+    team: 'eng',
+    title: 'New',
+    state: 'todo',
+    assignee: 'ana',
+    priority: 'high',
+    labels: ['bug'],
+  });
+  await call('linear_update_issue', { issue: 'ENG-1', state: 'Done', assignee: 'none' });
+  await call('linear_comment', { issue: 'ENG-1', body: 'hi' });
+  assert.deepEqual(
+    mutations.map((m) => m.variables),
+    [
+      {
+        input: { teamId: 't1', title: 'New', priority: 2, stateId: 's1', assigneeId: 'u1', labelIds: ['l1'] },
+      },
+      { id: 'i1', input: { stateId: 's2', assigneeId: null } },
+      { input: { issueId: 'i1', body: 'hi' } },
+    ],
+  );
+});
+
+test('linear_read refuses a mutation, and a read-only key is explained', async () => {
+  const { mutations, route } = fakeLinear(true);
+  const ctx = await setup([route]);
+  await addAccount(ctx, 'linear', 'work', { api_key: 'lin_api_x' });
+  await repo.setMode(ctx.env.db, 'auto');
+  const mutation = 'mutation($id: String!) { issueDelete(id: $id) { success } }';
+  const read = await callTool(ctx.env, 'linear_read', { account: 'work', query: mutation });
+  assert.match(out(read).text, /^invalid_input/);
+  const hidden = `query A { viewer { id } } # "\n${mutation}`;
+  const two = await callTool(ctx.env, 'linear_read', { account: 'work', query: hidden });
+  assert.match(out(two).text, /^invalid_input/);
+  const word = 'query { issues(filter: { title: { contains: "mutation" } }) { nodes { id } } }';
+  assert.equal(out(await callTool(ctx.env, 'linear_read', { account: 'work', query: word })).isError, false);
+  const write = await callTool(ctx.env, 'linear_write', {
+    account: 'work',
+    mutation,
+    variables: { id: 'i1' },
+  });
+  assert.match(out(write).text, /may only read.*Read and Write/);
+  assert.equal(mutations.length, 0);
 });
 
 test('every tool call writes an audit row without its arguments', async () => {

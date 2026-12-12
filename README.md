@@ -19,14 +19,14 @@ It runs free on Cloudflare Workers, or on your own computer. It has one user: yo
 | Gmail | `gmail_search`, `gmail_read_message`, `gmail_read_thread`, `gmail_list_labels`, `gmail_create_draft`, `gmail_send` |
 | Drive | `drive_search` (including pictures), `drive_list_folder`, `drive_read_file`, `drive_view_image` |
 | Calendar | `calendar_list_calendars`, `calendar_list_events`, `calendar_free_busy` |
-| Slack | `slack_search`, `slack_list_channels`, `slack_read_channel`, `slack_read_thread`, `slack_prepare_message` |
-| Notion | `notion_search`, `notion_read_page`, `notion_query_database` |
-| Linear | `linear_search_issues`, `linear_get_issue`, `linear_get_image` |
+| Slack | `slack_search`, `slack_list_channels`, `slack_read_channel`, `slack_read_thread`, `slack_find_people`, `slack_send_message`, `slack_edit_message`, `slack_delete_message`, `slack_upload_file`, and any other method with `slack_read` and `slack_write` |
+| Notion | `notion_search`, `notion_read_page`, `notion_query_database`, `notion_create_page`, `notion_update_page`, `notion_edit_content`, `notion_comment`, and the rest of the API with `notion_read` and `notion_write` |
+| Linear | `linear_search_issues`, `linear_get_issue`, `linear_get_image`, `linear_create_issue`, `linear_update_issue`, `linear_comment`, and the rest of the API with `linear_read` and `linear_write` |
 | Instagram | `instagram_read_inbox`, `instagram_read_thread`, `instagram_send_dm`, `instagram_like_post`, `instagram_comment`, `instagram_post` (photo, video or carousel), `instagram_post_reel`, `instagram_post_story`, `instagram_repost` |
 
 Every tool takes an `account` argument: the name you gave the account. Search tools also take `account: "all"` and label each result with its account. An app's tools appear only once one of its accounts is connected.
 
-Tools that change something (`google_write`, `gmail_send` and the Instagram actions) follow the **mode** you pick in **Settings** or in the menu-bar app:
+Tools that send, post, edit or delete, in every app, follow the **mode** you pick in **Settings** or in the menu-bar app:
 
 - **Auto**: the change runs, and the result names the account it acted as and where it went.
 - **Ask every time** (the default): the change waits, showing the account, the action and every detail, until you approve or deny it on the admin page or from the menu-bar app's notification.

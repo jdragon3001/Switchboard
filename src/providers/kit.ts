@@ -45,6 +45,16 @@ export interface ToolDef {
   run(ctx: CallCtx, input: Record<string, unknown>): Promise<unknown>;
 }
 
+const MAX_SHOWN = 50_000;
+
+/** A request as the owner sees it before approving. Never cut short: what is hidden could be the part that matters. */
+export function inFull(value: unknown): string {
+  const text = JSON.stringify(value, null, 2) ?? '';
+  if (text.length > MAX_SHOWN)
+    throw new ToolError('invalid_input', 'That is too much for the owner to check at once. Split it up.');
+  return text;
+}
+
 /** A tool result that is a picture. `callTool` sends it to Claude as MCP image content. */
 export class ImageResult {
   readonly data: string;

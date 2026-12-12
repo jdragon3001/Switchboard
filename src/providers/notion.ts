@@ -1,14 +1,19 @@
 import { z } from 'zod';
 import { truncate, untrusted } from '../text.ts';
-import { type CallCtx, type Provider, ToolError, tool } from './kit.ts';
+import { type CallCtx, inFull, type Provider, ToolError, tool } from './kit.ts';
 
 const API = 'https://api.notion.com/v1';
 const VERSION = '2026-03-11';
 const MAX_BLOCK_REQUESTS = 30; // Workers allows 50 outgoing requests per call.
 
-const notion = <T>(ctx: CallCtx, path: string, body?: unknown) =>
+const notion = <T>(
+  ctx: CallCtx,
+  path: string,
+  body?: unknown,
+  method = body === undefined ? 'GET' : 'POST',
+) =>
   ctx.api<T>(`${API}${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: {
       'Notion-Version': VERSION,
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -174,6 +179,233 @@ async function pageMarkdown(ctx: CallCtx, pageId: string): Promise<{ text: strin
   return { text: lines.join('\n'), complete };
 }
 
+// ---------- writing ----------
+
+type Schema = Record<string, { type: string }>;
+
+const DATA_TYPES = new Set([
+  'title',
+  'rich_text',
+  'number',
+  'select',
+  'status',
+  'multi_select',
+  'date',
+  'checkbox',
+  'url',
+  'email',
+  'phone_number',
+  'people',
+  'relation',
+]);
+
+// Notion allows 2000 characters in one piece of text.
+const richText = (v: unknown) =>
+  (String(v).match(/[\s\S]{1,2000}/g) ?? []).map((content) => ({ text: { content } }));
+const list = (v: unknown) => (Array.isArray(v) ? v : String(v).split(',')).map((x) => String(x).trim());
+
+/** Turns a plain value into Notion's form for that kind of property. Null empties it. */
+function toProp(name: string, type: string, v: unknown): unknown {
+  if (!DATA_TYPES.has(type))
+    throw new ToolError('invalid_input', `"${name}" is a ${type} property, which cannot be set here.`);
+  const bad = (want: string) => new ToolError('invalid_input', `"${name}" needs ${want}.`);
+  const empty = v === null || v === '';
+  switch (type) {
+    case 'title':
+    case 'rich_text':
+      return { [type]: empty ? [] : richText(v) };
+    case 'number': {
+      const n = Number(v);
+      if (!empty && !Number.isFinite(n)) throw bad('a number');
+      return { number: empty ? null : n };
+    }
+    case 'checkbox':
+      if (typeof v !== 'boolean') throw bad('true or false');
+      return { checkbox: v };
+    case 'select':
+    case 'status':
+      return { [type]: empty ? null : { name: String(v) } };
+    case 'multi_select':
+      return { multi_select: empty ? [] : list(v).map((x) => ({ name: x })) };
+    case 'people':
+    case 'relation':
+      return { [type]: empty ? [] : list(v).map((x) => ({ id: notionId(x) })) };
+    case 'date': {
+      if (empty) return { date: null };
+      if (typeof v === 'object') return { date: v };
+      const [start, end] = String(v).split(/\s*→\s*/);
+      return { date: { start, ...(end ? { end } : {}) } };
+    }
+    default:
+      return { [type]: empty ? null : String(v) };
+  }
+}
+
+function toProps(schema: Schema, values: Record<string, unknown>, title?: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(values)) {
+    const name = Object.keys(schema).find((n) => n.toLowerCase() === k.toLowerCase());
+    if (!name)
+      throw new ToolError(
+        'invalid_input',
+        `There is no property "${k}". This one has: ${Object.keys(schema).join(', ')}.`,
+      );
+    out[name] = toProp(name, (schema[name] as { type: string }).type, v);
+  }
+  if (title !== undefined) {
+    const name = Object.keys(schema).find((n) => schema[n]?.type === 'title') ?? 'title';
+    out[name] = { title: richText(title) };
+  }
+  return out;
+}
+
+/** Since API version 2025-09-03, rows belong to a data source inside the database. */
+async function dataSource(ctx: CallCtx, id: string): Promise<string> {
+  try {
+    const db = await notion<{ data_sources?: { id: string }[] }>(ctx, `/databases/${id}`);
+    return db.data_sources?.[0]?.id ?? id;
+  } catch (e) {
+    if (!(e instanceof ToolError && e.code === 'invalid_input')) throw e;
+    return id;
+  }
+}
+
+type NewPage = { parent_id: string; parent: 'page' | 'database'; properties: Record<string, unknown> } & {
+  title: string;
+  content?: string;
+};
+
+/** Finds the parent and builds the request, so a wrong id or property name fails before the owner is asked. */
+async function newPage(ctx: CallCtx, i: NewPage) {
+  const id = notionId(i.parent_id);
+  let parentTitle: string;
+  let parent: object;
+  let schema: Schema;
+  if (i.parent === 'page') {
+    if (Object.keys(i.properties).length)
+      throw new ToolError('invalid_input', 'properties only exist on rows of a database');
+    parentTitle = titleOf(await notion<Obj>(ctx, `/pages/${id}`));
+    parent = { page_id: id };
+    schema = { title: { type: 'title' } };
+  } else {
+    const source = await dataSource(ctx, id);
+    const ds = await notion<Obj>(ctx, `/data_sources/${source}`);
+    parentTitle = titleOf(ds);
+    parent = { type: 'data_source_id', data_source_id: source };
+    schema = (ds.properties ?? {}) as Schema;
+  }
+  return {
+    where: `the ${i.parent} "${parentTitle || id}"`,
+    body: {
+      parent,
+      properties: toProps(schema, i.properties, i.title),
+      ...(i.content ? { markdown: i.content, markdown_version: 'v2' } : {}),
+    },
+  };
+}
+
+type PageUpdate = {
+  page_id: string;
+  title?: string;
+  properties: Record<string, unknown>;
+  in_trash?: boolean;
+};
+
+async function pageUpdate(ctx: CallCtx, i: PageUpdate) {
+  const id = notionId(i.page_id);
+  const page = await notion<Obj>(ctx, `/pages/${id}`);
+  const properties = toProps((page.properties ?? {}) as Schema, i.properties, i.title);
+  if (!Object.keys(properties).length && i.in_trash === undefined)
+    throw new ToolError('invalid_input', 'give a title, properties or in_trash');
+  return {
+    id,
+    page,
+    body: {
+      ...(Object.keys(properties).length ? { properties } : {}),
+      ...(i.in_trash === undefined ? {} : { in_trash: i.in_trash }),
+    },
+  };
+}
+
+const markdown = z
+  .string()
+  .min(1)
+  .max(100_000)
+  .describe('Markdown, with a blank line between blocks. To-dos are "- [ ] text".');
+
+type ContentEdit = { page_id: string; add?: string; at: 'start' | 'end' } & {
+  replace?: { old: string; new: string; all: boolean }[];
+  replace_everything?: string;
+};
+
+function contentCommand(i: ContentEdit): object {
+  const given = [i.add, i.replace, i.replace_everything].filter((x) => x !== undefined).length;
+  if (given !== 1)
+    throw new ToolError('invalid_input', 'give exactly one of add, replace, replace_everything');
+  if (i.add !== undefined)
+    return { type: 'insert_content', insert_content: { content: i.add, position: { type: i.at } } };
+  if (i.replace)
+    return {
+      type: 'update_content',
+      update_content: {
+        content_updates: i.replace.map((r) => ({
+          old_str: r.old,
+          new_str: r.new,
+          ...(r.all ? { replace_all_matches: true } : {}),
+        })),
+      },
+    };
+  return { type: 'replace_content', replace_content: { new_str: i.replace_everything } };
+}
+
+/** A path under the Notion API, and nothing else on that host. */
+function apiPath(path: string): string {
+  const u = URL.parse(`${API}${path}`);
+  if (!u?.href.startsWith(`${API}/`) || u.pathname.startsWith('/v1/oauth'))
+    throw new ToolError('invalid_input', 'path must be a Notion API path such as /blocks/<id>');
+  return `${u.pathname.slice('/v1'.length)}${u.search}`;
+}
+const pathArg = z
+  .string()
+  .regex(/^\/[a-z]/, 'must start with /')
+  .describe('Path after /v1, e.g. "/comments?block_id=<page id>".');
+
+/** The words of the page, block or comment a path is about, so the owner sees more than an id. */
+async function aboutPath(ctx: CallCtx, path: string): Promise<string> {
+  const [, kind, id] = /^\/(pages|blocks|comments|databases|data_sources)\/([^/?]+)/.exec(path) ?? [];
+  if (!kind) return '';
+  const o = await notion<Obj & Block & { rich_text?: RichText[] }>(ctx, `/${kind}/${id}`);
+  const words = kind === 'blocks' ? blockLine(o, '') || o.type : plain(o.rich_text) || titleOf(o);
+  return `${kind.replace('_', ' ').replace(/s$/, '')} "${words.slice(0, 200)}"`;
+}
+
+interface Comment {
+  discussion_id: string;
+  rich_text: RichText[];
+}
+
+/** The discussion a reply goes to, checked to be on the page or block given. */
+async function discussion(ctx: CallCtx, on: string, id: string): Promise<Comment[]> {
+  let cursor: string | undefined;
+  const found: Comment[] = [];
+  for (let page = 0; page < 10; page++) {
+    const q = new URLSearchParams({ block_id: on, page_size: '100' });
+    if (cursor) q.set('start_cursor', cursor);
+    const r = await notion<{ results: Comment[]; next_cursor?: string | null }>(ctx, `/comments?${q}`);
+    found.push(...r.results.filter((c) => c.discussion_id === id));
+    cursor = r.next_cursor ?? undefined;
+    if (!cursor) break;
+  }
+  if (!found.length)
+    throw new ToolError(
+      'invalid_input',
+      'That discussion is not on this page. For a comment on one block, pass the id of the block as page_id.',
+    );
+  return found;
+}
+
+const actingAs = (ctx: CallCtx) => ctx.account.display_name ?? ctx.account.label;
+
 const brief = (o: Obj) => ({
   id: o.id,
   kind: o.object === 'page' ? 'page' : 'database',
@@ -268,15 +500,7 @@ export const notionProvider: Provider = {
         cursor: z.string().optional(),
       }),
       async run(ctx, i) {
-        const id = notionId(i.database_id);
-        // Since API version 2025-09-03, rows belong to a data source inside the database.
-        let source = id;
-        try {
-          const db = await notion<{ data_sources?: { id: string }[] }>(ctx, `/databases/${id}`);
-          source = db.data_sources?.[0]?.id ?? id;
-        } catch (e) {
-          if (!(e instanceof ToolError && e.code === 'invalid_input')) throw e;
-        }
+        const source = await dataSource(ctx, notionId(i.database_id));
         const r = await notion<{ results: Obj[]; next_cursor: string | null }>(
           ctx,
           `/data_sources/${source}/query`,
@@ -295,6 +519,207 @@ export const notionProvider: Provider = {
           })),
           next_cursor: r.next_cursor ?? undefined,
         };
+      },
+    }),
+
+    tool({
+      name: 'notion_create_page',
+      description:
+        'Creates a Notion page inside another page, or a row in a database. For a row, set properties by name with plain values, e.g. {"Status":"Todo","Due":"2026-01-15","Tags":["a","b"]}.',
+      kind: 'write',
+      input: z.object({
+        parent: z.enum(['page', 'database']).describe('What parent_id is.'),
+        parent_id: z.string().min(1).describe('Id or URL of the page or database to create it in.'),
+        title: z.string().min(1),
+        properties: z.record(z.string(), z.unknown()).default({}),
+        content: markdown.optional(),
+      }),
+      async preview(ctx, i) {
+        const { where } = await newPage(ctx, i);
+        const props = Object.entries(i.properties).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
+        return {
+          action: i.parent === 'page' ? 'Create a Notion page' : 'Add a row to a Notion database',
+          summary: `"${i.title}" in ${where}, as ${actingAs(ctx)}`,
+          details: [`In: ${where}`, `Title: ${i.title}`, ...props, '', i.content ?? ''].join('\n'),
+        };
+      },
+      async run(ctx, i) {
+        const page = await notion<Obj>(ctx, '/pages', (await newPage(ctx, i)).body);
+        return { page_id: page.id, url: page.url, note: 'Created. notion_update_page in_trash removes it.' };
+      },
+    }),
+
+    tool({
+      name: 'notion_update_page',
+      description:
+        "Changes a Notion page's title or properties (plain values by name; null empties one), or moves it to the trash and back with in_trash. Use notion_edit_content for the text on the page.",
+      kind: 'write',
+      input: z.object({
+        page_id: z.string().min(1).describe('Page id or URL.'),
+        title: z.string().min(1).optional(),
+        properties: z.record(z.string(), z.unknown()).default({}),
+        in_trash: z.boolean().optional().describe('true moves it to the trash, false restores it.'),
+      }),
+      async preview(ctx, i) {
+        const { page } = await pageUpdate(ctx, i);
+        const was = page.properties ?? {};
+        const changes = Object.entries(i.properties).map(([k, v]) => {
+          const name = Object.keys(was).find((n) => n.toLowerCase() === k.toLowerCase()) as string;
+          return `${name}: ${JSON.stringify(propValue(was[name] as Prop) ?? null)} → ${JSON.stringify(v)}`;
+        });
+        const action =
+          i.in_trash === true
+            ? 'Move a Notion page to the trash'
+            : i.in_trash === false
+              ? 'Restore a Notion page from the trash'
+              : 'Change a Notion page';
+        return {
+          action,
+          summary: `"${titleOf(page) || page.id}", as ${actingAs(ctx)}`,
+          details: [
+            `Page: ${titleOf(page)}`,
+            page.url ?? '',
+            ...(i.title ? [`Title → ${i.title}`] : []),
+            ...changes,
+          ].join('\n'),
+        };
+      },
+      async run(ctx, i) {
+        const { id, body } = await pageUpdate(ctx, i);
+        const page = await notion<Obj>(ctx, `/pages/${id}`, body, 'PATCH');
+        return { page_id: page.id, url: page.url, note: 'Changed.' };
+      },
+    }),
+
+    tool({
+      name: 'notion_edit_content',
+      description:
+        'Edits the text on a Notion page. Give one of: add (at the start or end), replace (find and replace; each old text must appear exactly once unless all is true), or replace_everything.',
+      kind: 'write',
+      input: z.object({
+        page_id: z.string().min(1).describe('Page id or URL.'),
+        add: markdown.optional(),
+        at: z.enum(['start', 'end']).default('end').describe('Where add goes.'),
+        replace: z
+          .array(z.object({ old: z.string().min(1), new: z.string(), all: z.boolean().default(false) }))
+          .min(1)
+          .max(50)
+          .optional(),
+        replace_everything: markdown.optional(),
+      }),
+      async preview(ctx, i) {
+        contentCommand(i);
+        const page = await notion<Obj>(ctx, `/pages/${notionId(i.page_id)}`);
+        const what = i.add
+          ? `Add at the ${i.at}:\n${i.add}`
+          : i.replace
+            ? i.replace
+                .map((r) => `Find${r.all ? ' everywhere' : ''}: ${r.old}\nReplace with: ${r.new}`)
+                .join('\n\n')
+            : `Replace the whole page with:\n${i.replace_everything}`;
+        return {
+          action: i.replace_everything ? 'Replace everything on a Notion page' : 'Edit a Notion page',
+          summary: `"${titleOf(page) || page.id}", as ${actingAs(ctx)}`,
+          details: `Page: ${titleOf(page)}\n${page.url ?? ''}\n\n${what}`,
+        };
+      },
+      async run(ctx, i) {
+        const id = notionId(i.page_id);
+        const r = await notion<{ warnings?: unknown[] }>(
+          ctx,
+          `/pages/${id}/markdown`,
+          { markdown_version: 'v2', ...contentCommand(i) },
+          'PATCH',
+        );
+        return {
+          page_id: id,
+          note: r.warnings?.length ? 'Edited, but some of it was skipped: see warnings.' : 'Edited.',
+          warnings: r.warnings?.length ? untrusted(JSON.stringify(r.warnings)) : undefined,
+        };
+      },
+    }),
+
+    tool({
+      name: 'notion_comment',
+      description:
+        'Comments on a Notion page, or replies in a discussion when discussion_id is set (notion_read "/comments?block_id=<page id>" lists them).',
+      kind: 'write',
+      input: z.object({
+        page_id: z
+          .string()
+          .min(1)
+          .describe('Page id or URL. For a reply to a comment on one block, the id of that block.'),
+        text: z.string().min(1).max(10_000).describe('Markdown.'),
+        discussion_id: z.string().optional(),
+      }),
+      async preview(ctx, i) {
+        if (i.discussion_id) {
+          const thread = await discussion(ctx, notionId(i.page_id), i.discussion_id);
+          return {
+            action: 'Reply to a Notion comment',
+            summary: `As ${actingAs(ctx)}`,
+            details: `In the discussion:\n${thread.map((c) => `> ${plain(c.rich_text)}`).join('\n')}\n\nReply:\n${i.text}`,
+          };
+        }
+        const page = await notion<Obj>(ctx, `/pages/${notionId(i.page_id)}`);
+        return {
+          action: 'Comment on a Notion page',
+          summary: `On "${titleOf(page) || page.id}", as ${actingAs(ctx)}`,
+          details: `Page: ${titleOf(page)}\n${page.url ?? ''}\n\n${i.text}`,
+        };
+      },
+      async run(ctx, i) {
+        const r = await notion<{ id: string; discussion_id?: string }>(ctx, '/comments', {
+          ...(i.discussion_id
+            ? { discussion_id: i.discussion_id }
+            : { parent: { page_id: notionId(i.page_id) } }),
+          markdown: i.text,
+          markdown_version: 'v2',
+        });
+        return { comment_id: r.id, discussion_id: r.discussion_id, note: 'Comment added.' };
+      },
+    }),
+
+    tool({
+      name: 'notion_read',
+      description:
+        'Calls any read-only (GET) Notion API path, e.g. "/comments?block_id=…", "/users", "/blocks/<id>/children", "/data_sources/<id>" (a database’s properties).',
+      kind: 'read',
+      input: z.object({
+        path: pathArg,
+        max_chars: z.number().int().min(500).max(200_000).default(30_000),
+      }),
+      async run(ctx, i) {
+        const r = await notion<unknown>(ctx, apiPath(i.path));
+        return { response: untrusted(truncate(JSON.stringify(r), i.max_chars)) };
+      },
+    }),
+
+    tool({
+      name: 'notion_write',
+      description:
+        'Calls any Notion API path that changes something, for what the other tools do not cover: create a database (POST /databases), change its properties (PATCH /data_sources/<id>), move a page (POST /pages/<id>/move), edit or delete one block (PATCH or DELETE /blocks/<id>), delete a comment (DELETE /comments/<id>).',
+      kind: 'write',
+      input: z.object({
+        method: z.enum(['POST', 'PATCH', 'PUT', 'DELETE']),
+        path: pathArg,
+        body: z.record(z.string(), z.unknown()).optional().describe('The JSON request body.'),
+      }),
+      async preview(ctx, i) {
+        const path = apiPath(i.path);
+        const about = await aboutPath(ctx, path);
+        return {
+          action: `${i.method === 'DELETE' ? 'Delete' : 'Change'} in Notion: ${i.method} ${path}`.slice(
+            0,
+            200,
+          ),
+          summary: `As ${actingAs(ctx)}${about ? `, on ${about}` : ''}`,
+          details: `Notion: ${i.method} ${path}\n${about}\n${i.body ? inFull(i.body) : ''}`,
+        };
+      },
+      async run(ctx, i) {
+        const r = await notion<unknown>(ctx, apiPath(i.path), i.body, i.method);
+        return { response: untrusted(truncate(JSON.stringify(r), 10_000)) };
       },
     }),
   ],
