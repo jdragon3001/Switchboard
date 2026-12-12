@@ -64,6 +64,8 @@ These keep Switchboard safe to trust with someone's email. A change that breaks 
 
 Nothing else changes: the admin page, the MCP tool list and the docs all read from `PROVIDERS`.
 
+Write the app's `about` for Claude: every new chat starts with it, so it says what the tools are for and which to reach for first. Keep the list small: a few curated tools for what people do daily, and one `<app>_read` and `<app>_write` pair for everything else. A test fails when the introduction or one tool grows too long, because every chat pays for both.
+
 ## Adding a tool to an existing app
 
 Add a `tool({ ... })` to the app's `tools` list. Give it a zod `input`, a description written for Claude, and `kind: 'read'`. Set `allAccounts: true` if searching every account at once makes sense. Wrap text other people wrote in `untrusted()`, and add a test.

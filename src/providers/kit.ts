@@ -164,6 +164,9 @@ export interface BrowserSpec {
 export interface Provider {
   id: string;
   displayName: string;
+  /** For Claude, at the start of every chat while an account is connected: what this app's tools are for, and which
+   * to reach for first. One or two short sentences. */
+  about: string;
   auth: OAuthSpec | ApiKeySpec | BrowserSpec;
   whoami(ctx: CallCtx): Promise<{ externalId: string; displayName: string }>;
   /** Finds a file from the part of its id after the account. */

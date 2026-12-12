@@ -295,6 +295,8 @@ const variables = z.record(z.string(), z.unknown()).default({});
 export const linearProvider: Provider = {
   id: 'linear',
   displayName: 'Linear',
+  about:
+    'Issues by identifier such as ENG-123; teams, people and states go by name. For anything else: linear_read or linear_write.',
   auth: {
     kind: 'api_key',
   },

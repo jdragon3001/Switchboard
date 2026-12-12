@@ -264,6 +264,8 @@ const publishInput = (max: number) =>
 export const instagramProvider: Provider = {
   id: 'instagram',
   displayName: 'Instagram',
+  about:
+    "DMs, posts, Reels, stories, comments and likes, done in a real browser on the owner's Mac, so each takes a minute and has daily limits.",
   auth: { kind: 'browser' },
   async whoami(ctx) {
     return {

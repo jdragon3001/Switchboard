@@ -419,6 +419,8 @@ function parseToken(json: Record<string, unknown>, previous?: Credential): Crede
 export const slackProvider: Provider = {
   id: 'slack',
   displayName: 'Slack',
+  about:
+    'slack_search for words, slack_read_channel for what is new, slack_find_people before a DM. For anything else: slack_read or slack_write.',
   auth: {
     kind: 'oauth2',
     authorizeUrl: 'https://slack.com/oauth/v2/authorize',

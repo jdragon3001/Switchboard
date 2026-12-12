@@ -458,6 +458,8 @@ const brief = (o: Obj) => ({
 export const notionProvider: Provider = {
   id: 'notion',
   displayName: 'Notion',
+  about:
+    'notion_search first, then read, create, edit or comment by page id. For anything else: notion_read or notion_write.',
   auth: {
     kind: 'api_key',
   },

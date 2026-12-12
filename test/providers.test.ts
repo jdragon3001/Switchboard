@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sha256 } from '../src/crypto.ts';
 import * as repo from '../src/db.ts';
-import { callTool, listTools } from '../src/mcp.ts';
+import { callTool, instructions, listTools } from '../src/mcp.ts';
 import { PROVIDERS } from '../src/providers/index.ts';
 import { instagramProvider } from '../src/providers/instagram.ts';
 import { CallCtx } from '../src/providers/kit.ts';
@@ -1648,4 +1648,33 @@ test('contacts_find looks in contacts, past recipients and the company directory
       ['old@x.test', 'emailed before'],
     ],
   );
+});
+
+test('what a new chat is told stays small and complete as apps are added', async () => {
+  const ctx = await setup();
+  assert.doesNotMatch(await instructions(ctx.env), /Connected apps/);
+  for (const p of PROVIDERS) await addAccount(ctx, p.id, 'Work', fresh('w'));
+  const intro = await instructions(ctx.env);
+  for (const p of PROVIDERS) assert.ok(intro.includes(`- ${p.displayName}: `));
+  assert.ok(
+    intro.length <= 2000,
+    `the introduction is ${intro.length} characters; Claude Code cuts it at 2,000`,
+  );
+
+  const tools = (await listTools(ctx.env)) as { name: string; description: string }[];
+  const names = new Set(tools.map((t) => t.name));
+  assert.equal(names.size, tools.length, 'two tools share a name');
+  // The introduction may only point at tools that exist.
+  for (const [n] of intro.matchAll(
+    /\b(?:gmail|drive|google|slack|notion|linear|contacts|view|switchboard)_[a-z]+(?:_[a-z]+)*/g,
+  ))
+    assert.ok(names.has(n), `${n} does not exist`);
+  for (const t of tools) {
+    assert.ok(
+      t.description.length >= 30 && t.description.length <= 450,
+      `${t.name}: ${t.description.length} characters`,
+    );
+    const size = JSON.stringify(t).length;
+    assert.ok(size <= 2300, `${t.name} takes ${size} characters in every chat`);
+  }
 });

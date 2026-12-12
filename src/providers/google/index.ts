@@ -30,6 +30,8 @@ export const GOOGLE_API_SCOPES = [
 export const google: Provider = {
   id: 'google',
   displayName: 'Google',
+  about:
+    'gmail_* for mail (gmail_send with `folder` keeps a project and its answers out of the inbox), drive_* for files, calendar_* for events, contacts_find for people. For anything else, such as Docs, Sheets, Slides, Forms and Meet: google_discover, then google_read or google_write.',
   auth: {
     kind: 'oauth2',
     authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
