@@ -157,10 +157,23 @@ ${rows.map(
     return c.redirect(await authorizeUrl(env, p, p.auth, state, verifier), 303);
   });
 
+  // The state is the proof: only a signed-in owner can start a connection, it is random, and it works once. The
+  // browser finishing it may hold no session, because the Mac app starts connections in its own window and Google
+  // only signs people in in a normal browser.
   app.get('/callback/:provider', async (c) => {
-    const g = await guard(c, false);
-    if (g instanceof Response) return g;
     const env = c.var.env;
+    const session = await currentSession(c, env);
+    const finish = (msg: string, ok: boolean) =>
+      session
+        ? done(c, msg, ok ? 'ok' : 'bad')
+        : c.html(
+            messagePage(
+              ok ? 'All set' : 'Not connected',
+              `${msg} Go back to the Switchboard app.`,
+              ok ? 'ok' : 'bad',
+            ),
+            ok ? 200 : 400,
+          );
     const pending = await repo.takePending(env.db, await sha256(c.req.query('state') ?? ''));
     const p = providerById(c.req.param('provider'));
     if (
@@ -178,16 +191,14 @@ ${rows.map(
         400,
       );
     }
-    const error = c.req.query('error');
-    if (error) return done(c, `${p.displayName} sign-in was cancelled (${error}).`);
+    if (c.req.query('error')) return finish(`${p.displayName} sign-in was cancelled.`, false);
     try {
       const cred = await exchangeCode(env, p, p.auth, c.req.query('code') ?? '', pending.verifier);
-      const msg = await store(env, p, pending.label, 'oauth2', cred, p.auth.scopes.join(' '));
-      return done(c, msg);
+      return finish(await store(env, p, pending.label, 'oauth2', cred, p.auth.scopes.join(' ')), true);
     } catch (e) {
-      return done(
-        c,
+      return finish(
         `Could not connect ${p.displayName}: ${e instanceof ToolError ? e.message : 'unexpected error'}`,
+        false,
       );
     }
   });
@@ -375,7 +386,7 @@ ${rows.map(
     });
     return done(
       c,
-      `Added Instagram "${label}" (@${user.data}). Click Sign in next to it in the Switchboard menu-bar app.`,
+      `Added Instagram "${label}" (@${user.data}). Now click Sign in next to it (this needs the Switchboard app on your Mac).`,
     );
   });
 
@@ -513,7 +524,7 @@ async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
   <div class="actions">
     ${
       p.auth.kind === 'browser'
-        ? ''
+        ? html`<a class="btn" href="switchboard://signin/${a.id}">${a.status === 'active' ? 'Sign in again' : 'Sign in'}</a>`
         : html`<form method="post" action="/admin/accounts/${a.id}/test">${csrfField}<button class="ghost" type="submit">Test</button></form>`
     }
     ${

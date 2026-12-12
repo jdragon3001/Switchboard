@@ -29,7 +29,7 @@ final class AppModel {
     var signingIn: Set<String> = []
     var busyApprovals: Set<String> = []
 
-    @ObservationIgnored private var client: APIClient?
+    @ObservationIgnored private(set) var client: APIClient?
     @ObservationIgnored private let supervisor = AgentSupervisor()
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var notified: Set<String> = []
@@ -70,6 +70,8 @@ final class AppModel {
             return "Could not save to the Keychain."
         }
         connect(url: c.baseURL.absoluteString, token: c.token)
+        MainWindow.close() // it may show another server's pages
+        MainWindow.show()
         return nil
     }
 
@@ -83,6 +85,7 @@ final class AppModel {
         approvals = []
         notified = []
         connection = .notPaired
+        MainWindow.close()
     }
 
     private func connect(url: String, token: String) {
@@ -118,8 +121,10 @@ final class AppModel {
     private func apply(_ s: AgentState) {
         mode = s.mode
         adminURL = s.admin_url
+        let changed = accounts != s.accounts || approvals != s.approvals
         if accounts != s.accounts { accounts = s.accounts }
         if approvals != s.approvals { approvals = s.approvals }
+        if changed { MainWindow.dataChanged() }
         let pending = Set(s.approvals.map(\.id))
         for a in s.approvals where !notified.contains(a.id) {
             notified.insert(a.id)
@@ -163,9 +168,15 @@ final class AppModel {
         supervisor.signIn(accountID: account.id, username: account.username)
     }
 
-    func openAdmin() {
-        let fallback = Keychain.get("base_url").map { $0 + "/admin" }
-        if let s = adminURL ?? fallback, let url = URL(string: s) { NSWorkspace.shared.open(url) }
+    /// switchboard://signin/<account id>. Any web page could open such a link, so it only ever opens the sign-in
+    /// window of an account the owner added.
+    func open(link url: URL) {
+        guard url.scheme == "switchboard", url.host == "signin" else { return }
+        let id = url.lastPathComponent
+        Task {
+            if !instagramAccounts.contains(where: { $0.id == id }) { await refresh() }
+            if let a = instagramAccounts.first(where: { $0.id == id }) { signIn(a) }
+        }
     }
 
     func quit() {

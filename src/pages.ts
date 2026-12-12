@@ -82,7 +82,7 @@ aside form button { width:100%; justify-content:flex-start; }
 .status::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--ok); }
 .status.bad { color:var(--bad); } .status.bad::before { background:var(--bad); }
 .actions { display:flex; gap:2px; align-items:center; }
-@media (hover:hover) { .list > .row .actions { opacity:0; transition:opacity .12s; } .list > .row:hover .actions, .list > .row:focus-within .actions, .list > .row .actions:has(details[open]) { opacity:1; } }
+@media (hover:hover) { .list > .row .actions { opacity:0; transition:opacity .12s; } .list > .row:hover .actions, .list > .row:focus-within .actions, .list > .row .actions:has(details[open]), .list > .row .actions:has(a.btn) { opacity:1; } }
 .empty { padding:14px; color:var(--faint); font-size:13px; border-bottom:1px solid var(--line); }
 .add { padding:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
 .add form { display:flex; gap:6px; flex:1; flex-wrap:wrap; margin:0; }
@@ -126,8 +126,8 @@ details.more[open] > .menu { position:absolute; right:0; top:calc(100% + 4px); z
 input[type=text], input[type=password] { font:inherit; font-size:13.5px; height:32px; padding:0 10px; border:1px solid var(--line-strong); border-radius:7px; background:var(--bg); color:var(--fg); min-width:0; transition:border-color .12s; }
 input::placeholder { color:var(--faint); }
 input:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(94,106,210,.18); }
-button, summary.btn { font:inherit; font-size:13px; font-weight:500; height:30px; display:inline-flex; align-items:center; gap:6px; padding:0 11px; border-radius:7px; border:1px solid var(--line-strong); background:var(--panel); color:var(--fg); cursor:pointer; white-space:nowrap; transition:background .12s, border-color .12s; }
-button:hover, summary.btn:hover { background:var(--hover); }
+button, summary.btn, a.btn { text-decoration:none; font:inherit; font-size:13px; font-weight:500; height:30px; display:inline-flex; align-items:center; gap:6px; padding:0 11px; border-radius:7px; border:1px solid var(--line-strong); background:var(--panel); color:var(--fg); cursor:pointer; white-space:nowrap; transition:background .12s, border-color .12s; }
+button:hover, summary.btn:hover, a.btn:hover { background:var(--hover); }
 button.primary { background:var(--accent); border-color:transparent; color:var(--on-accent); height:32px; }
 button.primary:hover { background:var(--accent-hover); }
 button.ghost, summary.btn.ghost { border-color:transparent; background:none; color:var(--muted); height:28px; padding:0 8px; }

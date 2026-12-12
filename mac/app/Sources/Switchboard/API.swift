@@ -75,6 +75,28 @@ struct APIClient {
         try JSONDecoder().decode(AgentState.self, from: try await request("agent/state"))
     }
 
+    /// The admin session cookie for the app's own window.
+    func adminSession() async throws -> HTTPCookie {
+        let path = baseURL.appendingPathComponent("agent/session")
+        var req = URLRequest(url: path)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let response: URLResponse
+        do {
+            (_, response) = try await URLSession(configuration: .ephemeral).data(for: req)
+        } catch {
+            throw APIError.offline
+        }
+        let http = response as? HTTPURLResponse
+        if http?.statusCode == 401 { throw APIError.unauthorized }
+        let headers = http?.allHeaderFields as? [String: String] ?? [:]
+        guard http?.statusCode == 200,
+              let cookie = HTTPCookie.cookies(withResponseHeaderFields: headers, for: path).first(where: { $0.name == "sb_session" })
+        else { throw APIError.http(http?.statusCode ?? 0) }
+        return cookie
+    }
+
     func setMode(_ mode: String) async throws {
         _ = try await request("agent/mode", method: "POST", body: ["mode": mode])
     }

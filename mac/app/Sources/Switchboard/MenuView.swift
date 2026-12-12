@@ -88,7 +88,7 @@ struct MenuView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button("Open admin page") { model.openAdmin() }.disabled(!model.isPaired)
+            Button("Open Switchboard") { MainWindow.show() }.disabled(!model.isPaired)
             Toggle("Start at login", isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) }))
             if let e = model.loginItemError { Text(e).font(.caption).foregroundStyle(.orange) }
             HStack {
@@ -102,30 +102,8 @@ struct MenuView: View {
 
     // MARK: Text
 
-    private var statusColor: Color {
-        switch model.connection {
-        case .connected: model.agentStatus == .running ? .green : .yellow
-        case .connecting: .yellow
-        case .notPaired: .gray
-        case .offline, .unauthorized: .red
-        }
-    }
-
-    private var statusText: String {
-        switch model.connection {
-        case .notPaired: return "Not paired. Open the admin page, Pair a Mac."
-        case .connecting: return "Connecting…"
-        case .offline: return "Cannot reach the server"
-        case .unauthorized: return "Token rejected. Pair this Mac again."
-        case .connected:
-            switch model.agentStatus {
-            case .running, .stopped: return "Connected"
-            case .restarting: return "Connected; Instagram helper restarting"
-            case .nodeMissing: return "Connected; Node.js not found, Instagram is off"
-            case .agentMissing: return "Connected; Instagram helper missing from the app"
-            }
-        }
-    }
+    private var statusColor: Color { model.statusColor }
+    private var statusText: String { model.statusText }
 
     private func statusIsGood(_ a: Account) -> Bool { a.status == "active" }
 
@@ -175,5 +153,32 @@ struct ApprovalCard: View {
 
     private var who: String {
         [approval.app, approval.account, approval.account_name].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+extension AppModel {
+    var statusColor: Color {
+        switch connection {
+        case .connected: agentStatus == .running ? .green : .yellow
+        case .connecting: .yellow
+        case .notPaired: .gray
+        case .offline, .unauthorized: .red
+        }
+    }
+
+    var statusText: String {
+        switch connection {
+        case .notPaired: return "Not paired. Open the admin page, Pair a Mac."
+        case .connecting: return "Connecting…"
+        case .offline: return "Cannot reach the server"
+        case .unauthorized: return "Token rejected. Pair this Mac again."
+        case .connected:
+            switch agentStatus {
+            case .running, .stopped: return "Connected"
+            case .restarting: return "Connected; Instagram helper restarting"
+            case .nodeMissing: return "Connected; Node.js not found, Instagram is off"
+            case .agentMissing: return "Connected; Instagram helper missing from the app"
+            }
+        }
     }
 }

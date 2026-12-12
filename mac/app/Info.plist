@@ -12,5 +12,10 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>com.switchboard.mac</string>
+    <key>CFBundleURLSchemes</key><array><string>switchboard</string></array>
+  </dict></array>
 </dict>
 </plist>

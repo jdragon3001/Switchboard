@@ -258,3 +258,43 @@ test('an approved change that is still running is never called waiting for appro
   await ctx.env.db.run("UPDATE approvals SET status = 'running'");
   assert.equal(text(await callTool(ctx.env, 'switchboard_check', { id: 'ap_run' })).status, 'unknown');
 });
+
+test('a paired Mac gets an admin session for its own window; nobody else does', async () => {
+  const ctx = await setup();
+  await pair(ctx);
+  assert.equal((await ctx.request('/agent/session', { method: 'POST' })).status, 401);
+  const res = await agent(ctx, '/agent/session', {});
+  const cookie = res.headers.get('set-cookie') ?? '';
+  assert.match(cookie, /^sb_session=.*HttpOnly; Secure/);
+  const page = await ctx.request('/admin', { headers: { cookie: cookie.split(';')[0] ?? '' } });
+  assert.equal(page.status, 200);
+  await repo.deleteDevice(ctx.env.db, await sha256(TOKEN));
+  assert.equal((await agent(ctx, '/agent/session', {})).status, 401);
+});
+
+test('a Google sign-in started in the Mac app finishes in a browser with no session, once, by its state', async () => {
+  const ctx = await setup([
+    (req) => {
+      if (req.url.startsWith('https://oauth2.googleapis.com/token'))
+        return json({ access_token: 'a', refresh_token: 'r', expires_in: 3600 });
+      if (req.url.includes('/v1/userinfo')) return json({ sub: '42', email: 'jack@x.test' });
+    },
+  ]);
+  const cookie = await login(ctx.request);
+  const csrf = csrfFrom(await (await ctx.request('/admin', { headers: { cookie } })).text());
+  const start = await ctx.request('/admin/connect/google', {
+    ...form({ csrf, label: 'Work' }),
+    headers: { ...form({}).headers, cookie },
+  });
+  const state = new URL(start.headers.get('location') ?? '').searchParams.get('state');
+  assert.equal((await ctx.request('/callback/google?code=c&state=wrong')).status, 400);
+  assert.equal((await repo.listAccounts(ctx.env.db)).length, 0);
+  const res = await ctx.request(`/callback/google?code=c&state=${state}`);
+  assert.equal(res.status, 200);
+  assert.match(
+    await res.text(),
+    /Connected Google &quot;Work&quot; \(jack@x\.test\)\. Go back to the Switchboard app/,
+  );
+  assert.equal((await repo.findAccount(ctx.env.db, 'google', 'Work'))?.status, 'active');
+  assert.equal((await ctx.request(`/callback/google?code=c&state=${state}`)).status, 400);
+});

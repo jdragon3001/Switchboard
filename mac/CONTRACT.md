@@ -32,6 +32,11 @@ macOS Keychain (service `Switchboard`, accounts `token` and `base_url`).
 
 ### `POST /agent/mode` body `{"mode":"auto"|"ask"|"read_only"}` → `{"mode":…}`
 
+### `POST /agent/session` → `{"ok":true}` with the admin session cookie (`sb_session`, 12 hours)
+The app puts the cookie in its own window, so the owner sees the whole admin site there without a password. Links to other
+hosts (Google or Slack sign-in, guides) open in the default browser. `switchboard://signin/<account id>` starts the
+Instagram sign-in for that account, from the app's window or from any browser on this Mac.
+
 ### `POST /agent/approvals/:id` body `{"decision":"approve"|"deny"}` → `{"status":"approved"|"denied"|"expired"}`
 
 ### `GET /agent/jobs?wait=25&tz=America/New_York` (long poll, max 25 s)

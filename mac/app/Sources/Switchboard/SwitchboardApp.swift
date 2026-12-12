@@ -21,6 +21,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated { urls.forEach { AppModel.shared.open(link: $0) } }
+    }
+
+    // Coming back from signing in to Google or Slack in the browser.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        MainActor.assumeIsolated { MainWindow.cameBack() }
+    }
+
     // Closing the window leaves the app running: the Mac does the Instagram work.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 

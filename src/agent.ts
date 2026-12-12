@@ -10,6 +10,7 @@ import { google } from './providers/google/index.ts';
 import { providerById } from './providers/index.ts';
 import { CallCtx, ToolError } from './providers/kit.ts';
 import { markBlocked } from './providers/limits.ts';
+import { startSession } from './session.ts';
 
 const MAX_WAIT_S = 25;
 const POLL_MS = 2000;
@@ -79,6 +80,13 @@ export function agentRoutes(app: Hono<AppEnv>): void {
   });
 
   app.get('/agent/state', async (c) => c.json(await agentState(c.var.env)));
+
+  // Signs the Mac app's own window in to the admin pages, so the owner types no password there. The cookie lasts 12
+  // hours; unpairing the Mac stops it from getting another.
+  app.post('/agent/session', async (c) => {
+    await startSession(c, c.var.env);
+    return c.json({ ok: true });
+  });
 
   app.post('/agent/mode', async (c) => {
     const mode = (await body(c)).mode as repo.Mode;
