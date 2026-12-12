@@ -7,11 +7,15 @@ import { randomToken } from '../crypto.ts';
 import * as repo from '../db.ts';
 import { untrusted } from '../text.ts';
 import { google } from './google/index.ts';
-import { CallCtx, type Preview, type Provider, ToolError, tool } from './kit.ts';
+import { CallCtx, type Preview, type Provider, type ToolDef, ToolError, tool } from './kit.ts';
 import { localTime, plan, timezone } from './limits.ts';
 
 const POLL_MS = 1500;
-const MAC_SEEN_MS = 90_000;
+/** What a job's tool call returns; the rest depends on the action. */
+type JobReply = { id: string; status: string } & Record<string, unknown>;
+
+/** The Mac checks in at least every 25 seconds, even while it works on a job. */
+const MAC_SEEN_MS = 40_000;
 
 const handle = z
   .string()
@@ -100,7 +104,7 @@ async function runJob(
   op: string,
   args: Record<string, unknown>,
   opts: { override?: boolean; media?: MediaIn[] } = {},
-): Promise<object> {
+): Promise<JobReply> {
   const id = `jb_${randomToken(12)}`;
   const p = await plan(ctx.env, ctx.account.id, op);
   if (p.over.length && !opts.override) throw overLimit(p.over);
@@ -122,7 +126,7 @@ const overLimit = (over: string[]) =>
   );
 
 /** Waits for a Mac job. Reads come back marked untrusted: other people wrote them. */
-export async function awaitJob(env: Env, id: string, waitMs: number): Promise<object> {
+export async function awaitJob(env: Env, id: string, waitMs: number): Promise<JobReply> {
   const deadline = Date.now() + waitMs;
   for (;;) {
     const job = await repo.jobOutcome(env.db, env.keys, id);
@@ -154,12 +158,10 @@ export async function awaitJob(env: Env, id: string, waitMs: number): Promise<ob
       };
     }
     if (Date.now() + POLL_MS > deadline) {
-      const devices = await repo.listDevices(env.db);
-      const macOn = devices.some((d) => d.last_seen_at && Date.now() - d.last_seen_at < MAC_SEEN_MS);
       return {
         id,
         status: job.status === 'running' ? 'running_on_mac' : 'waiting_for_mac',
-        message: macOn
+        message: (await macIsOn(env))
           ? 'The Mac is still working on it. Call switchboard_check with this id in a minute.'
           : 'The Mac with the Switchboard app seems to be off or asleep, so this is queued. It runs when the Mac is back. Call switchboard_check with this id later.',
       };
@@ -204,6 +206,60 @@ async function mediaLines(ctx: CallCtx, media: MediaIn[], only?: 'image' | 'vide
         : `A story needs a picture: Instagram's website takes no video stories. ${wrong.name} is a video.`,
     );
   return items.map((m, n) => `${media.length > 1 ? `${n + 1}. ` : ''}${m.kind}: ${m.name}`);
+}
+
+async function macIsOn(env: Env): Promise<boolean> {
+  const devices = await repo.listDevices(env.db);
+  return devices.some((d) => d.last_seen_at && Date.now() - d.last_seen_at < MAC_SEEN_MS);
+}
+
+const macOff = (write: boolean) =>
+  new ToolError(
+    'mac_offline',
+    `Instagram runs on the owner's Mac, and the Mac is off, asleep, or the Switchboard app is closed. Nothing was done or queued. ${
+      write
+        ? 'Ask the owner: open the Mac and try again, or queue this to run by itself when the Mac is back (that can be up to 8 days later). Only if they choose to queue it, call again with queue_if_mac_off: true.'
+        : 'Ask the owner to open the Mac, then try again.'
+    }`,
+  );
+
+/** Nothing waits for a Mac that is off unless the owner said so: a post going out days later could surprise them. */
+function askBeforeQueuing(t: ToolDef): ToolDef {
+  const write = t.kind === 'write';
+  return {
+    ...t,
+    input: write
+      ? t.input.extend({
+          queue_if_mac_off: z
+            .boolean()
+            .default(false)
+            .describe(
+              'Queue this when the Mac is off, to run whenever it is back. Set true only after the owner has said so for this action.',
+            ),
+        })
+      : t.input,
+    preview:
+      t.preview &&
+      (async (ctx, { queue_if_mac_off, ...input }) => {
+        const on = await macIsOn(ctx.env);
+        if (!on && !queue_if_mac_off) throw macOff(write);
+        const p = await (t.preview as NonNullable<ToolDef['preview']>)(ctx, input);
+        return on ? p : { ...p, details: `${p.details}\nThe Mac is off: this runs when it is back.` };
+      }),
+    run: async (ctx, { queue_if_mac_off, ...input }) => {
+      if (queue_if_mac_off) return t.run(ctx, input);
+      if (!(await macIsOn(ctx.env))) throw macOff(write);
+      const out = (await t.run(ctx, input)) as JobReply;
+      // The Mac went to sleep just before this, and never took the job.
+      if (
+        out.status === 'waiting_for_mac' &&
+        !(await macIsOn(ctx.env)) &&
+        (await repo.cancelJob(ctx.env.db, out.id))
+      )
+        throw macOff(write);
+      return out;
+    },
+  };
 }
 
 const publishInput = (max: number) =>
@@ -482,7 +538,7 @@ export const instagramProvider: Provider = {
         ),
       run: (ctx, i) => runJob(ctx, 'delete_request', i),
     }),
-  ],
+  ].map(askBeforeQueuing),
 };
 
 export const instagramHandle = handle;

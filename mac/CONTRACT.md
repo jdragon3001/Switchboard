@@ -36,6 +36,8 @@ macOS Keychain (service `Switchboard`, accounts `token` and `base_url`).
 
 ### `GET /agent/jobs?wait=25&tz=America/New_York` (long poll, max 25 s)
 `tz` is the Mac's IANA time zone; the Worker uses it for active hours.
+The Mac polls without a break, also while a job runs: a Mac unseen for 40 s counts as off, and the Worker then
+refuses new Instagram actions (`mac_offline`) unless the owner chose to queue them.
 `{"job": null}` or
 ```json
 { "job": { "id": "jb_…", "account_id": "def", "username": "binaryheart", "op": "read_inbox" | "read_thread" | "send_dm" | "like_post" | "comment" | "post" | "reel" | "story" | "repost" | "unlike_post" | "undo_repost" | "delete_comment" | "delete_post" | "edit_caption" | "delete_story" | "unsend_dm" | "accept_request" | "delete_request", "args": { } } }

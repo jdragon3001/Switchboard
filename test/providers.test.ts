@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { sha256 } from '../src/crypto.ts';
 import * as repo from '../src/db.ts';
 import { callTool, listTools } from '../src/mcp.ts';
+import { instagramProvider } from '../src/providers/instagram.ts';
+import { CallCtx } from '../src/providers/kit.ts';
 import { INSTAGRAM_LIMITS, saveLimits } from '../src/providers/limits.ts';
 import { json, type Route, setup } from './helpers.ts';
 
@@ -815,8 +817,16 @@ async function addInstagram(
     status,
     scopes: '',
   });
+  await repo.saveDevice(ctx.env.db, 'mac-hash', 'Mac');
+  await repo.touchDevice(ctx.env.db, 'mac-hash');
   return id;
 }
+
+const macLastSeen = (ctx: Ctx, secondsAgo: number) =>
+  ctx.env.db.run(
+    "UPDATE devices SET last_seen_at = ? WHERE token_hash = 'mac-hash'",
+    Date.now() - secondsAgo * 1000,
+  );
 
 test('instagram_read_inbox queues a job for the Mac and returns its untrusted result', async () => {
   const ctx = await setup();
@@ -1051,6 +1061,54 @@ test('post links with a username or tracking are shortened before the Mac opens 
     await callTool(ctx.env, 'instagram_repost', { account: 'BH test', url: 'https://evil.example/p/x/' }),
   );
   assert.match(bad.text, /a link to an Instagram post or Reel/);
+});
+
+test('with the Mac off nothing is queued until the owner says so', async () => {
+  const ctx = await setup();
+  await igReady(ctx);
+  await macLastSeen(ctx, 60);
+  const dm = { account: 'BH test', username: 'dana', text: 'hi' };
+  const read = out(await callTool(ctx.env, 'instagram_read_inbox', { account: 'BH test' }));
+  assert.match(read.text, /^mac_offline: .*Nothing was done or queued\. Ask the owner to open the Mac/);
+  const refused = out(await callTool(ctx.env, 'instagram_send_dm', dm));
+  assert.match(refused.text, /^mac_offline: .*queue_if_mac_off: true/);
+  // In ask mode the question comes before an approval is made.
+  await repo.setMode(ctx.env.db, 'ask');
+  assert.match(out(await callTool(ctx.env, 'instagram_send_dm', dm)).text, /^mac_offline/);
+  assert.equal((await repo.pendingApprovals(ctx.env.db)).length, 0);
+  await repo.setMode(ctx.env.db, 'auto');
+  assert.equal((await queued(ctx)).length, 0);
+
+  const call = callTool(ctx.env, 'instagram_send_dm', { ...dm, queue_if_mac_off: true });
+  let job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+  while (!job) {
+    await new Promise((r) => setTimeout(r, 20));
+    job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+  }
+  assert.deepEqual(job.args, { username: 'dana', text: 'hi' });
+  await repo.finishJob(ctx.env.db, ctx.env.keys, job.id, true, { sent: true });
+  assert.equal(out(await call).data.sent, true);
+});
+
+test('a job the Mac fell asleep on is taken back, not left to run later', async () => {
+  const ctx = await setup();
+  const id = await igReady(ctx);
+  const account = await repo.getAccount(ctx.env.db, id);
+  const send = instagramProvider.tools.find((t) => t.name === 'instagram_send_dm');
+  assert.ok(account && send);
+  const call = new CallCtx(ctx.env, instagramProvider, account);
+  call.jobWaitMs = 3000;
+  const run = send.run(call, {
+    username: 'dana',
+    text: 'hi',
+    override_limits: false,
+    queue_if_mac_off: false,
+  });
+  const failed = assert.rejects(run, { code: 'mac_offline' });
+  while (!(await queued(ctx)).length) await new Promise((r) => setTimeout(r, 20));
+  await macLastSeen(ctx, 60);
+  await failed;
+  assert.equal((await queued(ctx)).length, 0);
 });
 
 test('undo and edit tools queue their job at once, with no daily cap or spacing', async () => {

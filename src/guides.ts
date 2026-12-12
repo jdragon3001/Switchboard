@@ -327,7 +327,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
         notes: [
           'Claude can read the inbox and threads, send messages, like, comment, post photos, videos and carousels, post Reels and stories, and repost where the website offers it. Pictures and videos can come from a link or from a connected Google Drive. Every action follows the mode you set in **Settings**.',
           'Each account has recommended limits in **Settings**: how many of each action a day, a random gap between them, active hours, and a pause after Instagram shows a block. Actions are spaced out on their own. Going over a cap needs your say-so, at the risk of Instagram limiting the account.',
-          'The Mac must be awake with the menu-bar app running. Work that arrives while it sleeps waits and runs when it wakes.',
+          'The Mac must be awake with the menu-bar app running. When it is off or asleep, nothing is queued by itself: Claude tells you, and asks whether to queue the action for when the Mac is back.',
         ],
         problems: [
           {

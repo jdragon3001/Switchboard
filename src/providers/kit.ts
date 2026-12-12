@@ -11,7 +11,8 @@ export type ErrorCode =
   | 'rate_limited'
   | 'upstream_error'
   | 'invalid_input'
-  | 'not_supported';
+  | 'not_supported'
+  | 'mac_offline';
 
 export class ToolError extends Error {
   readonly code: ErrorCode;
