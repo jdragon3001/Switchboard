@@ -6,7 +6,10 @@ import type { Env } from './config.ts';
 import { sha256 } from './crypto.ts';
 import * as repo from './db.ts';
 import { runApproved } from './mcp.ts';
+import { google } from './providers/google/index.ts';
 import { providerById } from './providers/index.ts';
+import { CallCtx, ToolError } from './providers/kit.ts';
+import { markBlocked } from './providers/limits.ts';
 
 const MAX_WAIT_S = 25;
 
@@ -91,6 +94,16 @@ export function agentRoutes(app: Hono<AppEnv>): void {
 
   app.get('/agent/jobs', async (c) => {
     const env = c.var.env;
+    // The Mac reports its time zone, so active hours mean the owner's local hours.
+    const tz = c.req.query('tz');
+    if (tz && tz.length < 64 && tz !== (await repo.getSetting(env.db, 'timezone'))) {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        await repo.setSetting(env.db, 'timezone', tz);
+      } catch {
+        // not a real time zone: ignore
+      }
+    }
     const wait = Math.min(Math.max(Number(c.req.query('wait') ?? 0) || 0, 0), MAX_WAIT_S) * 1000;
     const deadline = Date.now() + wait;
     for (;;) {
@@ -123,7 +136,27 @@ export function agentRoutes(app: Hono<AppEnv>): void {
     if (!job || !(await repo.finishJob(env.db, env.keys, id, ok, result)))
       return c.json({ error: 'no running job has that id' }, 404);
     if (!ok && b.code === 'needs_login') await repo.setAccountStatus(env.db, job.account_id, 'needs_login');
+    if (!ok && b.code === 'blocked') await markBlocked(env, job.account_id);
     return c.json({ ok: true });
+  });
+
+  // Streams a Drive file a waiting job needs, using the Google account that holds it.
+  app.get('/agent/media/:id', async (c) => {
+    const env = c.var.env;
+    const m = await repo.activeMedia(env.db, c.req.param('id'));
+    const a = m && (await repo.getAccount(env.db, m.account_id));
+    if (!m || !a) return c.json({ error: 'not found' }, 404);
+    try {
+      const res = await new CallCtx(env, google, a).api<Response>(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(m.file_id)}?alt=media&supportsAllDrives=true`,
+        { as: 'response' },
+      );
+      return new Response(res.body, {
+        headers: { 'Content-Type': res.headers.get('Content-Type') ?? 'application/octet-stream' },
+      });
+    } catch (e) {
+      return c.json({ error: e instanceof ToolError ? e.message : 'download failed' }, 502);
+    }
   });
 
   app.post('/agent/instagram/:id/status', async (c) => {

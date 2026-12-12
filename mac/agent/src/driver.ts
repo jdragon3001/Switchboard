@@ -1,6 +1,7 @@
 // What the job runner needs from a browser. The real one is browser.ts; tests use a fake.
 export interface Thread {
-  username: string;
+  /** The display name the inbox shows. */
+  name: string;
   preview: string;
   unread: boolean;
 }
@@ -10,11 +11,29 @@ export interface Message {
 }
 
 export interface Driver {
+  // Tells the driver who the account's owner is, so it can check the browser is signed in as them.
+  // Called by the runner before every op.
+  expectOwner(accountId: string, username: string): void;
   readInbox(accountId: string, limit: number): Promise<Thread[]>;
   readThread(accountId: string, username: string, limit: number): Promise<Message[]>;
   // Returns a short note when something was only partly done (for example, text sent but not the image).
   sendDm(accountId: string, username: string, text: string, imagePath?: string): Promise<string | undefined>;
   likePost(accountId: string, url: string): Promise<void>;
+  comment(accountId: string, url: string, text: string): Promise<void>;
+  // `files` are local paths; `owner` is the account's username, used to find the new post afterwards.
+  post(accountId: string, owner: string, files: string[], caption: string | undefined): Promise<string | undefined>;
+  reel(accountId: string, owner: string, file: string, caption: string | undefined): Promise<string | undefined>;
+  story(accountId: string, file: string): Promise<void>;
+  // Returns a note such as "already reposted" when nothing was clicked.
+  repost(accountId: string, url: string): Promise<string | undefined>;
+  // Undo and edit ops: each acts only on the owner's own content and verifies the result.
+  unlikePost(accountId: string, url: string): Promise<string | undefined>;
+  undoRepost(accountId: string, url: string): Promise<string | undefined>;
+  deleteComment(accountId: string, url: string, text: string): Promise<void>;
+  deletePost(accountId: string, url: string): Promise<void>;
+  editCaption(accountId: string, url: string, caption: string): Promise<void>;
+  deleteStory(accountId: string, which: 'latest' | 'all'): Promise<number>;
+  unsendDm(accountId: string, username: string, text: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -22,5 +41,7 @@ export interface Driver {
 export class Blocked extends Error {}
 // The saved session is gone.
 export class NeedsLogin extends Error {}
-// Failed before anything was sent, so it is safe to give the pacing slot back.
-export class NotSent extends Error {}
+// The website does not offer this action.
+export class NotSupported extends Error {}
+// A different user is signed in than the account's owner. Reported as needs_login; nothing was done.
+export class WrongAccount extends NeedsLogin {}

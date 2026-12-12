@@ -79,9 +79,7 @@ test('in ask mode a write waits, the Mac approves it, and it runs once', async (
     subject: 'Hi',
     body: 'Hello',
   });
-  await until(() =>
-    repo.pendingApprovals(ctx.env.db).then((p) => (p.length ? p : undefined)),
-  );
+  await until(() => repo.pendingApprovals(ctx.env.db).then((p) => (p.length ? p : undefined)));
   const state = (await (await agent(ctx, '/agent/state')).json()) as {
     approvals: { id: string; account: string; account_name: string; details: string }[];
   };

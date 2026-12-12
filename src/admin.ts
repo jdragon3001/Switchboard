@@ -11,6 +11,7 @@ import { adminNav, guidePage, infoPage, layout, loginPage, messagePage } from '.
 import { PROVIDERS, providerById } from './providers/index.ts';
 import { instagramHandle } from './providers/instagram.ts';
 import { CallCtx, type OAuthSpec, type Provider, ToolError } from './providers/kit.ts';
+import { ACTION_NAMES, INSTAGRAM_LIMITS, type Limits, limitsFor, saveLimits } from './providers/limits.ts';
 import {
   checkCsrf,
   checkPassword,
@@ -288,6 +289,44 @@ ${rows.map(
     return done(c, msg, status === 'expired' ? 'bad' : 'ok', '/admin/settings');
   });
 
+  app.post('/admin/limits/:id', async (c) => {
+    const g = await guard(c, true);
+    if (g instanceof Response) return g;
+    const env = c.var.env;
+    const a = await repo.getAccount(env.db, c.req.param('id'));
+    if (!a || a.provider !== 'instagram')
+      return done(c, 'That account no longer exists.', 'bad', '/admin/settings');
+    if (g.form.reset) {
+      await saveLimits(env, a.id, null);
+      return done(c, `"${a.label}" is back to the recommended limits.`, 'ok', '/admin/settings');
+    }
+    const n = (k: string, min: number, max: number) => {
+      const v = Number(g.form[k]);
+      return Number.isFinite(v) && v >= min && v <= max ? Math.round(v) : undefined;
+    };
+    const actions: Limits['actions'] = {};
+    for (const op of Object.keys(INSTAGRAM_LIMITS.actions)) {
+      const perDay = n(`${op}.perDay`, 0, 1000);
+      const gapMin = n(`${op}.gapMin`, 0, 1440);
+      const gapMax = n(`${op}.gapMax`, 0, 1440);
+      if (perDay === undefined || gapMin === undefined || gapMax === undefined || gapMax < gapMin)
+        return done(
+          c,
+          `Check the ${ACTION_NAMES[op]} numbers: whole numbers, and the longest gap not below the shortest.`,
+          'bad',
+          '/admin/settings',
+        );
+      actions[op] = { perDay, gapMin, gapMax };
+    }
+    const start = n('hours.start', 0, 23);
+    const end = n('hours.end', 1, 24);
+    const pause = n('pauseHours', 0, 720);
+    if (start === undefined || end === undefined || pause === undefined)
+      return done(c, 'Check the active hours and the pause.', 'bad', '/admin/settings');
+    await saveLimits(env, a.id, { actions, hours: [start, end], pauseHours: pause });
+    return done(c, `Saved the limits for "${a.label}".`, 'ok', '/admin/settings');
+  });
+
   app.post('/admin/devices', async (c) => {
     const g = await guard(c, true);
     if (g instanceof Response) return g;
@@ -536,11 +575,15 @@ async function settingsPage(
   bad = false,
   paired?: { name: string; token: string },
 ) {
-  const [mode, approvals, devices] = await Promise.all([
+  const [mode, approvals, devices, accounts] = await Promise.all([
     repo.getMode(env.db),
     repo.pendingApprovals(env.db),
     repo.listDevices(env.db),
+    repo.listAccounts(env.db, 'instagram'),
   ]);
+  const limits = await Promise.all(accounts.map(async (a) => ({ a, l: await limitsFor(env, a.id) })));
+  const num = (name: string, value: number, label: string) =>
+    html`<input type="number" name="${name}" value="${value}" min="0" aria-label="${label}" class="num-in">`;
   const csrfField = html`<input type="hidden" name="csrf" value="${csrf}">`;
   const when = (ms: number | null) =>
     ms ? new Date(ms).toISOString().replace('T', ' ').slice(0, 16) : 'never';
@@ -577,6 +620,36 @@ async function settingsPage(
     }
   </div>
 </section>
+${
+  limits.length
+    ? html`<section class="group">
+  <div class="group-head"><h2>Instagram limits</h2></div>
+  <p class="muted">Recommended limits, not walls. Actions are spaced out automatically; Claude asks before going over a cap, and you can push through at the risk of Instagram limiting the account.</p>
+  <div class="panel list">
+    ${limits.map(
+      ({
+        a,
+        l,
+      }) => html`<details class="limits"><summary class="row"><span class="name">${a.label}</span><span class="sub">${a.display_name}</span></summary>
+      <form method="post" action="/admin/limits/${a.id}">${csrfField}
+        <table><tr><th>Action</th><th>Per day</th><th>Gap, min</th><th>Gap, max (minutes)</th></tr>
+        ${Object.entries(l.actions).map(
+          ([
+            op,
+            x,
+          ]) => html`<tr><td>${ACTION_NAMES[op] ?? op}</td><td>${num(`${op}.perDay`, x.perDay, `${ACTION_NAMES[op]} per day`)}</td>
+          <td>${num(`${op}.gapMin`, x.gapMin, `${ACTION_NAMES[op]} shortest gap`)}</td><td>${num(`${op}.gapMax`, x.gapMax, `${ACTION_NAMES[op]} longest gap`)}</td></tr>`,
+        )}
+        <tr><td>Active hours</td><td>${num('hours.start', l.hours[0], 'Start hour')}</td><td>${num('hours.end', l.hours[1], 'End hour')}</td><td class="muted">your Mac's time zone</td></tr>
+        <tr><td>Pause after a block</td><td>${num('pauseHours', l.pauseHours, 'Pause hours')}</td><td class="muted" colspan="2">hours</td></tr>
+        </table>
+        <div class="actions"><button class="primary" type="submit">Save</button><button class="ghost" type="submit" name="reset" value="1">Reset to recommended</button></div>
+      </form></details>`,
+    )}
+  </div>
+</section>`
+    : ''
+}
 <section class="group">
   <div class="group-head"><h2>Paired Macs</h2><span class="count">${devices.length}</span></div>
   <div class="panel list">

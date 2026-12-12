@@ -115,6 +115,11 @@ details.more[open] > .menu { position:absolute; right:0; top:calc(100% + 4px); z
 .approval { padding:12px 14px; border-bottom:1px solid var(--line); display:grid; gap:6px; }
 .approval pre { white-space:pre-wrap; margin:0; font-size:12.5px; color:var(--muted); max-height:240px; overflow:auto; }
 .approval .actions { display:flex; gap:8px; opacity:1; }
+.limits form { padding:6px 14px 14px; display:grid; gap:10px; }
+.limits table td, .limits table th { padding:4px 8px 4px 0; text-align:left; font-size:13px; }
+.limits summary { list-style:none; cursor:pointer; } .limits summary::-webkit-details-marker { display:none; }
+.limits .actions { display:flex; gap:8px; opacity:1; }
+.num-in { font:inherit; font-size:13px; width:72px; height:28px; padding:0 6px; border:1px solid var(--line-strong); border-radius:6px; background:var(--bg); color:var(--fg); }
 .secret { font-family:ui-monospace, monospace; user-select:all; word-break:break-all; padding:10px 14px; }
 
 /* Controls. */

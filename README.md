@@ -22,17 +22,17 @@ It runs free on Cloudflare Workers, or on your own computer. It has one user: yo
 | Slack | `slack_search`, `slack_list_channels`, `slack_read_channel`, `slack_read_thread`, `slack_prepare_message` |
 | Notion | `notion_search`, `notion_read_page`, `notion_query_database` |
 | Linear | `linear_search_issues`, `linear_get_issue`, `linear_get_image` |
-| Instagram | `instagram_read_inbox`, `instagram_read_thread`, `instagram_send_dm`, `instagram_like_post` |
+| Instagram | `instagram_read_inbox`, `instagram_read_thread`, `instagram_send_dm`, `instagram_like_post`, `instagram_comment`, `instagram_post` (photo, video or carousel), `instagram_post_reel`, `instagram_post_story`, `instagram_repost` |
 
 Every tool takes an `account` argument: the name you gave the account. Search tools also take `account: "all"` and label each result with its account. An app's tools appear only once one of its accounts is connected.
 
-Tools that change something (`google_write`, `gmail_send`, `instagram_send_dm`, `instagram_like_post`) follow the **mode** you pick in **Settings** or in the menu-bar app:
+Tools that change something (`google_write`, `gmail_send` and the Instagram actions) follow the **mode** you pick in **Settings** or in the menu-bar app:
 
 - **Auto**: the change runs, and the result names the account it acted as and where it went.
 - **Ask every time** (the default): the change waits, showing the account, the action and every detail, until you approve or deny it on the admin page or from the menu-bar app's notification.
 - **Read-only**: those tools disappear and nothing can change.
 
-Instagram runs in a real Chrome window on your Mac, driven by the Switchboard menu-bar app, one saved window per account. See [mac/README.md](mac/README.md).
+Instagram runs in a real Chrome window on your Mac, driven by the Switchboard menu-bar app, one saved window per account. See [mac/README.md](mac/README.md). Each Instagram account has **recommended limits** you can change in **Settings**: a daily cap and a random gap per kind of action, active hours, and a pause after Instagram shows a block. Actions are spaced out automatically. Going over a cap needs your say-so, and Claude must ask you before pushing through. Pictures and videos to post can come from a link or straight from a connected Google Drive.
 
 ## Set it up (about 20 minutes)
 

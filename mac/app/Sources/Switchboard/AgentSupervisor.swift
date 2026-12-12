@@ -151,8 +151,9 @@ final class AgentSupervisor {
     func isSigningIn(_ accountID: String) -> Bool { loginProcesses[accountID] != nil }
 
     /// Runs `login <account_id>` in the agent, which opens a visible Chrome on that account's profile.
-    func signIn(accountID: String) {
-        guard loginProcesses[accountID] == nil, let p = makeProcess(args: ["login", accountID]) else { return }
+    func signIn(accountID: String, username: String?) {
+        let args = ["login", accountID] + (username.map { [$0] } ?? [])
+        guard loginProcesses[accountID] == nil, let p = makeProcess(args: args) else { return }
         p.terminationHandler = { [weak self] _ in
             Task { @MainActor in
                 self?.loginProcesses[accountID] = nil

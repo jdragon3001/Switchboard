@@ -21,6 +21,9 @@ export interface Fake {
   decisions: Record<string, string>;
   results: Map<string, Record<string, unknown>>;
   statuses: { account_id: string; status: string }[];
+  // Every media or image request: whether it carried the device token. Polls: the tz each sent.
+  fetched: { path: string; bearer: boolean }[];
+  tzs: string[];
   enqueue(job: FakeJob): void;
   waitForResult(id: string, ms?: number): Promise<Record<string, unknown>>;
   close(): Promise<void>;
@@ -47,6 +50,8 @@ export async function startFake(port = 0, token = `sbd_${'x'.repeat(43)}`): Prom
     decisions: {} as Record<string, string>,
     results: new Map<string, Record<string, unknown>>(),
     statuses: [] as { account_id: string; status: string }[],
+    fetched: [] as { path: string; bearer: boolean }[],
+    tzs: [] as string[],
   } as Fake;
 
   fake.enqueue = (job) => {
@@ -67,12 +72,23 @@ export async function startFake(port = 0, token = `sbd_${'x'.repeat(43)}`): Prom
       res.end(JSON.stringify(json));
     };
     const u = new URL(req.url ?? '/', 'http://x');
-    if (u.pathname === '/img.png') {
+    if (u.pathname === '/img.png' || u.pathname === '/clip.mp4') {
+      fake.fetched.push({ path: u.pathname, bearer: !!req.headers.authorization });
+      if (u.pathname === '/clip.mp4') {
+        res.writeHead(200, { 'content-type': 'video/mp4' });
+        return void res.end(Buffer.from('000000186674797069736f6d', 'hex'));
+      }
       res.writeHead(200, { 'content-type': 'image/png' });
       return void res.end(Buffer.from('89504e470d0a1a0a', 'hex'));
     }
     if (req.headers.authorization !== `Bearer ${fake.token}`) return send(401, { error: 'unauthorized' });
     const path = u.pathname;
+    let mm = path.match(/^\/agent\/media\/([^/]+)$/);
+    if (req.method === 'GET' && mm) {
+      fake.fetched.push({ path, bearer: true });
+      res.writeHead(200, { 'content-type': mm[1].endsWith('v') ? 'video/mp4' : 'image/png' });
+      return void res.end(Buffer.from('89504e470d0a1a0a', 'hex'));
+    }
     if (req.method === 'GET' && path === '/agent/state') {
       return send(200, { mode: fake.mode, admin_url: `${fake.url}/admin`, accounts: fake.accounts, approvals: fake.approvals });
     }
@@ -90,6 +106,7 @@ export async function startFake(port = 0, token = `sbd_${'x'.repeat(43)}`): Prom
       return send(200, { status: b.decision === 'approve' ? 'approved' : 'denied' });
     }
     if (req.method === 'GET' && path === '/agent/jobs') {
+      fake.tzs.push(u.searchParams.get('tz') ?? '');
       const wait = Math.min(Number(u.searchParams.get('wait') ?? 0), 25);
       let gone = false;
       if (!queue.length && wait > 0) {

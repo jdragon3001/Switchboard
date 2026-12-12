@@ -29,15 +29,27 @@ The menu-bar icon shows connection status, the mode (Auto / Ask every time / Rea
 
 To sign an Instagram account in, click **Sign in** next to it. A Chrome window opens on that account's profile at the Instagram login page; sign in normally and the window closes itself and reports back. If the helper still has Chrome open for that account it waits for it to close (about a minute and a half after its last action).
 
-Instagram pacing (per account): 10 DMs and 30 likes a day, at least 4 minutes between DMs and 45 seconds between likes, 9:00 to 21:00 local time only. A block page freezes that account for 48 hours. Nothing is retried after a failed send. Profiles and pacing state live in `~/Library/Application Support/Switchboard/instagram/`. The helper's log (job id, op, outcome only) is `~/Library/Logs/Switchboard/agent.log`.
+What the helper can do on Instagram: read the inbox and a thread, send a DM (with an image), like, comment, post (one photo or video, or a carousel of up to 10), reel, story, and repost, plus the undo and edit ops: unlike, undo repost, delete a comment, delete a post, edit a caption, delete stories, and unsend a DM. Those act only on the account's own content, match text exactly, answer any confirm dialog, then reload and verify the target is gone before reporting success; if unsure they fail and never retry. Reposting counts the Repost icons first (one means not reposted, two means reposted) and never clicks twice, because a second click undoes it. The Worker owns the limits (daily caps, gaps, active hours, pauses after a block); the Mac runs every job it is given straight away, one action at a time per account. It keeps human-like pauses and typing and watches for challenge or "we limit how often" pages, which it reports as `blocked`. A failed post, comment or message is never retried. Media is downloaded to a temp file first (the device token is sent only to the Worker's own `/agent/media/` URLs; 100 MB per item) and deleted afterwards.
+
+Account check: after every Chrome launch (desktop, and again for the phone-sized story launch) the helper confirms the signed-in username, read from the avatar in the navigation, is the account's username from the job, before doing anything. A different user fails the job as `needs_login` with "signed in as @x, expected @y"; no avatar found fails the job too. The result is cached for that browser context. The Sign in button does the same check at the end and reports a mismatch instead of "signed in" (the Chrome profile itself stays signed in as whoever signed in).
+
+Inbox rows show display names, and `read_inbox` never opens them, so nothing is marked read. A conversation is found by Instagram's search for the exact username, then checked against the name in its header.
+
+Stories: the desktop site cannot upload a story, only the mobile site can. A browser context cannot turn into a phone after it starts, so for a story job the helper closes that account's Chrome, reopens the same profile with an Android Chrome phone setup (user agent, 412 px screen, touch), uses the mobile + → Story button, then closes it. The next job reopens the normal desktop Chrome. If Instagram shows no Repost icon the repost job fails with `not_supported`.
+
+Profiles live in `~/Library/Application Support/Switchboard/instagram/`. The helper's log (job id, op, outcome only) is `~/Library/Logs/Switchboard/agent.log`.
+
+The Instagram page steps were checked live on a test account on 2026-12-11, except video in a carousel and a picture DM to someone who has accepted the chat (Instagram refuses pictures before that, and the result says so). Instagram changes its pages; the steps are in `agent/src/ig-steps.ts`, `agent/src/ig-undo.ts` and `agent/src/browser.ts`, one small named step each, and every failure message says which step failed.
+
+Not possible yet: unsending a picture, editing a comment (the website only deletes), and reading message requests. A `/reel/` link is always opened in its `/p/` form, because the website turns `/reel/` into a feed of other people's reels.
 
 ## Develop and test
 
 ```bash
-cd mac/agent && npm install && node --test     # pacing and the job loop against a fake server
+cd mac/agent && npm install && node --test     # the job loop against a fake server, and the browser steps against a mock instagram.com in headless Chrome
 node dev/fake-server.ts                         # fake Worker on :8799, prints a token
 SWITCHBOARD_URL=http://127.0.0.1:8799 SWITCHBOARD_TOKEN=<token> node src/main.ts      # run the helper by hand
-SWITCHBOARD_URL=… SWITCHBOARD_TOKEN=… node src/main.ts login <account_id>            # sign in by hand
+SWITCHBOARD_URL=… SWITCHBOARD_TOKEN=… node src/main.ts login <account_id> [username]            # sign in by hand
 ```
 
 Setting `SWITCHBOARD_URL` and `SWITCHBOARD_TOKEN` when launching the app binary skips the Keychain, for trying it against the fake server.

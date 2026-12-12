@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { sha256 } from '../src/crypto.ts';
 import * as repo from '../src/db.ts';
 import { callTool, listTools } from '../src/mcp.ts';
+import { INSTAGRAM_LIMITS, saveLimits } from '../src/providers/limits.ts';
 import { json, type Route, setup } from './helpers.ts';
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
@@ -841,4 +843,240 @@ test('an Instagram account signed out on the Mac is refused clearly', async () =
   await addInstagram(ctx, 'Other One', 'otherone', 'needs_login');
   const r = out(await callTool(ctx.env, 'instagram_read_inbox', { account: 'Other One' }));
   assert.match(r.text, /signed out on the Mac/);
+});
+
+// ---------- Instagram limits and publishing ----------
+
+const allDay = { ...INSTAGRAM_LIMITS, hours: [0, 24] as [number, number] };
+
+async function igReady(ctx: Ctx) {
+  const id = await addInstagram(ctx, 'BH test', 'bhtest');
+  await saveLimits(ctx.env, id, allDay);
+  await repo.setMode(ctx.env.db, 'auto');
+  return id;
+}
+
+const queued = (ctx: Ctx) =>
+  ctx.env.db.all<{ op: string; not_before: number; status: string }>(
+    'SELECT op, not_before, status FROM jobs ORDER BY created_at',
+  );
+
+test('a second DM is spaced 4 to 8 minutes after the first, and says when it runs', async () => {
+  const ctx = await setup();
+  const id = await igReady(ctx);
+  await repo.createJob(ctx.env.db, ctx.env.keys, { id: 'jb_prev', account_id: id, op: 'send_dm', args: {} });
+  const r = out(
+    await callTool(ctx.env, 'instagram_send_dm', { account: 'BH test', username: 'dana', text: 'hi' }),
+  );
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.data.status, 'scheduled');
+  const [, next] = await queued(ctx);
+  const gap = (next?.not_before ?? 0) - Date.now();
+  assert.ok(gap > 3.9 * 60_000 && gap <= 8 * 60_000, `gap ${gap}`);
+});
+
+test('over the daily cap is refused with a clear warning, and override pushes it through now', async () => {
+  const ctx = await setup();
+  const id = await igReady(ctx);
+  await saveLimits(ctx.env, id, {
+    ...allDay,
+    actions: { ...allDay.actions, like_post: { perDay: 1, gapMin: 0, gapMax: 0 } },
+  });
+  await repo.createJob(ctx.env.db, ctx.env.keys, {
+    id: 'jb_prev',
+    account_id: id,
+    op: 'like_post',
+    args: {},
+  });
+  const url = 'https://www.instagram.com/p/abc/';
+  const refused = out(await callTool(ctx.env, 'instagram_like_post', { account: 'BH test', url }));
+  assert.match(
+    refused.text,
+    /^rate_limited: This would be likes number 2 in 24 hours; the recommended limit is 1\..*override_limits: true/,
+  );
+  assert.equal((await queued(ctx)).length, 1);
+  const call = callTool(ctx.env, 'instagram_like_post', { account: 'BH test', url, override_limits: true });
+  let job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+  while (job?.id === 'jb_prev' || !job) {
+    if (job) await repo.finishJob(ctx.env.db, ctx.env.keys, job.id, true, {});
+    await new Promise((r) => setTimeout(r, 20));
+    job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+  }
+  assert.deepEqual(job.args, { url });
+  await repo.finishJob(ctx.env.db, ctx.env.keys, job.id, true, { liked: true });
+  const r = out(await call);
+  assert.equal(r.data.liked, true);
+  assert.match(r.data.summary, /OVER LIMIT/);
+});
+
+test('outside active hours an action is held until they start', async () => {
+  const ctx = await setup();
+  const id = await igReady(ctx);
+  const hour = new Date().getUTCHours();
+  await saveLimits(ctx.env, id, { ...allDay, hours: [(hour + 2) % 24, (hour + 3) % 24 || 24] });
+  const r = out(
+    await callTool(ctx.env, 'instagram_comment', {
+      account: 'BH test',
+      url: 'https://www.instagram.com/p/x/',
+      text: 'Nice',
+    }),
+  );
+  assert.equal(r.data.status, 'scheduled');
+  const [job] = await queued(ctx);
+  assert.ok((job?.not_before ?? 0) - Date.now() > 60 * 60_000);
+});
+
+test('after Instagram blocks the account, the next action warns about the pause', async () => {
+  const ctx = await setup();
+  const id = await igReady(ctx);
+  await repo.setSetting(ctx.env.db, `blocked:${id}`, String(Date.now() - 3600_000));
+  const r = out(
+    await callTool(ctx.env, 'instagram_repost', {
+      account: 'BH test',
+      url: 'https://www.instagram.com/reel/x/',
+    }),
+  );
+  assert.match(r.text, /blocked or challenged this account 1 h ago; the recommended pause is 48 h/);
+});
+
+test('instagram_post takes a carousel from Drive and the Mac downloads it through Switchboard', async () => {
+  const ctx = await setup([
+    (req) => {
+      const u = new URL(req.url);
+      if (u.pathname === '/drive/v3/files/v1' && !u.searchParams.get('alt'))
+        return json({ name: 'clip.mp4', mimeType: 'video/mp4', size: '1000' });
+      if (u.pathname === '/drive/v3/files/i1' && !u.searchParams.get('alt'))
+        return json({ name: 'cover.jpg', mimeType: 'image/jpeg', size: '10' });
+      if (u.pathname === '/drive/v3/files/i1' && u.searchParams.get('alt') === 'media')
+        return new Response('JPEGDATA', { headers: { 'Content-Type': 'image/jpeg' } });
+    },
+  ]);
+  await addAccount(ctx, 'google', 'Work', fresh('w'));
+  await igReady(ctx);
+  const TOKEN = `sbd_${'b'.repeat(43)}`;
+  await repo.saveDevice(ctx.env.db, await sha256(TOKEN), 'Mac');
+  const call = callTool(ctx.env, 'instagram_post', {
+    account: 'BH test',
+    caption: 'Launch day',
+    media: [
+      { drive_account: 'Work', drive_file_id: 'i1' },
+      { drive_account: 'Work', drive_file_id: 'v1' },
+    ],
+  });
+  let job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+  while (!job) {
+    await new Promise((r) => setTimeout(r, 20));
+    job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+  }
+  const args = job.args as { caption: string; media: { url: string; kind: string }[] };
+  assert.equal(args.caption, 'Launch day');
+  assert.deepEqual(
+    args.media.map((m) => m.kind),
+    ['image', 'video'],
+  );
+  assert.match(args.media[0]?.url ?? '', /^https:\/\/sb\.example\.com\/agent\/media\/md_/);
+  const path = new URL(args.media[0]?.url ?? '').pathname;
+  assert.equal((await ctx.request(path)).status, 401);
+  const file = await ctx.request(path, { headers: { Authorization: `Bearer ${TOKEN}` } });
+  assert.equal(await file.text(), 'JPEGDATA');
+  await repo.finishJob(ctx.env.db, ctx.env.keys, job.id, true, { posted: true });
+  assert.equal(out(await call).data.posted, true);
+  assert.equal((await ctx.request(path, { headers: { Authorization: `Bearer ${TOKEN}` } })).status, 404);
+});
+
+test('in ask mode the approval shows the files, caption and account before posting', async () => {
+  const ctx = await setup();
+  const id = await igReady(ctx);
+  await repo.setMode(ctx.env.db, 'ask');
+  const call = callTool(ctx.env, 'instagram_post_story', {
+    account: 'BH test',
+    media: [{ url: 'https://cdn.example.com/s.jpg' }],
+  });
+  let pending = await repo.pendingApprovals(ctx.env.db);
+  while (!pending.length) {
+    await new Promise((r) => setTimeout(r, 20));
+    pending = await repo.pendingApprovals(ctx.env.db);
+  }
+  assert.match(
+    pending[0]?.details ?? '',
+    /As: Instagram account "BH test" \(@bhtest\)\nimage: https:\/\/cdn\.example\.com\/s\.jpg/,
+  );
+  await repo.decideApproval(ctx.env.db, pending[0]?.id ?? '', 'denied');
+  assert.equal(out(await call).data.status, 'denied');
+  assert.equal((await queued(ctx)).length, 0);
+  assert.ok(id);
+});
+
+test('a reel needs a video and a story needs a picture', async () => {
+  const ctx = await setup();
+  await igReady(ctx);
+  const reel = out(
+    await callTool(ctx.env, 'instagram_post_reel', {
+      account: 'BH test',
+      media: [{ url: 'https://a.example/x.jpg' }],
+    }),
+  );
+  assert.match(reel.text, /^invalid_input: A reel needs a video/);
+  const story = out(
+    await callTool(ctx.env, 'instagram_post_story', {
+      account: 'BH test',
+      media: [{ url: 'https://a.example/x.mp4' }],
+    }),
+  );
+  assert.match(story.text, /^invalid_input: A story needs a picture/);
+  assert.equal((await queued(ctx)).length, 0);
+});
+
+test('post links with a username or tracking are shortened before the Mac opens them', async () => {
+  const ctx = await setup();
+  const id = await igReady(ctx);
+  await saveLimits(ctx.env, id, {
+    ...allDay,
+    actions: { ...allDay.actions, repost: { perDay: 0, gapMin: 0, gapMax: 0 } },
+  });
+  const call = callTool(ctx.env, 'instagram_repost', {
+    account: 'BH test',
+    url: 'https://www.instagram.com/instagram/reel/DgvENhohMuK/?igsh=abc',
+    override_limits: true,
+  });
+  let job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+  while (!job) {
+    await new Promise((r) => setTimeout(r, 20));
+    job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+  }
+  assert.deepEqual(job.args, { url: 'https://www.instagram.com/reel/DgvENhohMuK/' });
+  await repo.finishJob(ctx.env.db, ctx.env.keys, job.id, true, { reposted: true });
+  assert.equal(out(await call).data.reposted, true);
+  const bad = out(
+    await callTool(ctx.env, 'instagram_repost', { account: 'BH test', url: 'https://evil.example/p/x/' }),
+  );
+  assert.match(bad.text, /a link to an Instagram post or Reel/);
+});
+
+test('undo and edit tools queue their job at once, with no daily cap or spacing', async () => {
+  const ctx = await setup();
+  const id = await igReady(ctx);
+  await saveLimits(ctx.env, id, { ...allDay, hours: [0, 24] });
+  const url = 'https://www.instagram.com/p/abc/';
+  const cases: [string, Record<string, unknown>, string, Record<string, unknown>][] = [
+    ['instagram_edit_caption', { url, caption: 'New' }, 'edit_caption', { url, caption: 'New' }],
+    ['instagram_delete_post', { url }, 'delete_post', { url }],
+    ['instagram_delete_story', {}, 'delete_story', { which: 'latest' }],
+    ['instagram_delete_comment', { url, text: 'Hi' }, 'delete_comment', { url, text: 'Hi' }],
+    ['instagram_unlike_post', { url }, 'unlike_post', { url }],
+    ['instagram_undo_repost', { url }, 'undo_repost', { url }],
+    ['instagram_unsend_dm', { username: '@Dana', text: 'Hi' }, 'unsend_dm', { username: 'dana', text: 'Hi' }],
+  ];
+  for (const [name, args, op, expected] of cases) {
+    const call = callTool(ctx.env, name, { account: 'BH test', ...args });
+    let job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+    while (!job) {
+      await new Promise((r) => setTimeout(r, 20));
+      job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+    }
+    assert.equal(job.op, op);
+    assert.deepEqual(job.args, expected);
+    await repo.finishJob(ctx.env.db, ctx.env.keys, job.id, true, {});
+    assert.equal(out(await call).isError, false, name);
+  }
 });

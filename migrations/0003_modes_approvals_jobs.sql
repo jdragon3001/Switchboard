@@ -34,9 +34,21 @@ CREATE TABLE jobs (
   result_ciphertext TEXT,
   result_iv TEXT,
   created_at INTEGER NOT NULL,
+  -- The Mac gets the job only from this time on, which spaces actions out.
+  not_before INTEGER NOT NULL,
   taken_at INTEGER
 );
-CREATE INDEX jobs_status ON jobs(status, created_at);
+CREATE INDEX jobs_status ON jobs(status, not_before);
+CREATE INDEX jobs_account ON jobs(account_id, op, created_at);
+
+-- A Drive file a Mac job needs (a picture or video to post). The Mac downloads it through the Worker.
+CREATE TABLE media (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL,
+  account_id TEXT NOT NULL, -- the Google account that holds the file
+  file_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 
 CREATE TABLE devices (
   token_hash TEXT PRIMARY KEY,

@@ -168,7 +168,8 @@ Instagram has no official way to read or send a personal account's messages, so 
 2. In the menu-bar app, click **Sign in** next to the account. A Chrome window opens on Instagram: sign in as that account, including any code Instagram asks for, then close the window.
 3. The account turns **Active**. Claude can now use it.
 
-- Claude can read the inbox and threads, send a message with an optional picture, and like a post. Sending and liking follow the mode you set in Settings.
+- Claude can read the inbox and threads, send messages, like, comment, post photos, videos and carousels, post Reels and stories, and repost where the website offers it. Pictures and videos can come from a link or from a connected Google Drive. Every action follows the mode you set in **Settings**.
+- Each account has recommended limits in **Settings**: how many of each action a day, a random gap between them, active hours, and a pause after Instagram shows a block. Actions are spaced out on their own. Going over a cap needs your say-so, at the risk of Instagram limiting the account.
 - The Mac must be awake with the menu-bar app running. Work that arrives while it sleeps waits and runs when it wakes.
 
 ### If something goes wrong

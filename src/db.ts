@@ -457,17 +457,70 @@ export async function approvalResult(db: Db, keys: Keys, id: string): Promise<un
 export async function createJob(
   db: Db,
   keys: Keys,
-  j: { id: string; account_id: string; op: string; args: unknown },
+  j: { id: string; account_id: string; op: string; args: unknown; not_before?: number },
 ): Promise<void> {
   const { ciphertext, iv } = await encrypt(keys, JSON.stringify(j.args), j.id);
+  const now = Date.now();
   await db.run(
-    'INSERT INTO jobs (id, account_id, op, args_ciphertext, args_iv, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    'INSERT INTO jobs (id, account_id, op, args_ciphertext, args_iv, created_at, not_before) VALUES (?, ?, ?, ?, ?, ?, ?)',
     j.id,
     j.account_id,
     j.op,
     ciphertext,
     iv,
+    now,
+    j.not_before ?? now,
+  );
+}
+
+/** How many actions of one kind an account did or has lined up since a time, and when the latest is due. */
+export async function jobStats(db: Db, accountId: string, op: string, since: number) {
+  const row = await first<{ n: number; last: number | null }>(
+    db,
+    `SELECT count(*) AS n, max(not_before) AS last FROM jobs
+     WHERE account_id = ? AND op = ? AND status != 'failed' AND not_before >= ?`,
+    accountId,
+    op,
+    since,
+  );
+  return { count: Number(row?.n ?? 0), last: row?.last ?? null };
+}
+
+export async function getSetting(db: Db, key: string): Promise<string | undefined> {
+  return (await first<{ value: string }>(db, 'SELECT value FROM settings WHERE key = ?', key))?.value;
+}
+
+export async function setSetting(db: Db, key: string, value: string | null): Promise<void> {
+  if (value === null) await db.run('DELETE FROM settings WHERE key = ?', key);
+  else
+    await db.run(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+      key,
+      value,
+    );
+}
+
+export async function saveMedia(
+  db: Db,
+  m: { id: string; job_id: string; account_id: string; file_id: string },
+) {
+  await db.run(
+    'INSERT INTO media (id, job_id, account_id, file_id, created_at) VALUES (?, ?, ?, ?, ?)',
+    m.id,
+    m.job_id,
+    m.account_id,
+    m.file_id,
     Date.now(),
+  );
+}
+
+/** A media file, only while its job is still waiting or running. */
+export function activeMedia(db: Db, id: string) {
+  return first<{ account_id: string; file_id: string }>(
+    db,
+    `SELECT m.account_id, m.file_id FROM media m JOIN jobs j ON j.id = m.job_id
+     WHERE m.id = ? AND j.status IN ('queued', 'running')`,
+    id,
   );
 }
 
@@ -476,7 +529,9 @@ export async function takeJob(
   db: Db,
   keys: Keys,
 ): Promise<{ id: string; account_id: string; op: string; args: unknown } | undefined> {
-  await db.run('DELETE FROM jobs WHERE created_at < ?', Date.now() - 24 * 3600_000);
+  // Kept 8 days: the daily caps count the last 24 hours, and the activity of the last week is useful.
+  await db.run('DELETE FROM media WHERE created_at < ?', Date.now() - 8 * 24 * 3600_000);
+  await db.run('DELETE FROM jobs WHERE created_at < ?', Date.now() - 8 * 24 * 3600_000);
   const row = await first<{
     id: string;
     account_id: string;
@@ -486,8 +541,10 @@ export async function takeJob(
   }>(
     db,
     `UPDATE jobs SET status = 'running', taken_at = ?
-     WHERE id = (SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at LIMIT 1) AND status = 'queued'
+     WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND not_before <= ? ORDER BY not_before LIMIT 1)
+       AND status = 'queued'
      RETURNING id, account_id, op, args_ciphertext, args_iv`,
+    Date.now(),
     Date.now(),
   );
   if (!row) return undefined;
@@ -527,19 +584,20 @@ export async function jobOutcome(
   db: Db,
   keys: Keys,
   id: string,
-): Promise<{ status: string; account_id: string; result?: unknown } | undefined> {
+): Promise<{ status: string; account_id: string; not_before: number; result?: unknown } | undefined> {
   const row = await first<{
     status: string;
     account_id: string;
+    not_before: number;
     result_ciphertext: string | null;
     result_iv: string | null;
-  }>(db, 'SELECT status, account_id, result_ciphertext, result_iv FROM jobs WHERE id = ?', id);
+  }>(db, 'SELECT status, account_id, not_before, result_ciphertext, result_iv FROM jobs WHERE id = ?', id);
   if (!row) return undefined;
   const result =
     row.result_ciphertext && row.result_iv
       ? JSON.parse(await decrypt(keys, row.result_ciphertext, row.result_iv, `${id}:result`))
       : undefined;
-  return { status: row.status, account_id: row.account_id, result };
+  return { status: row.status, account_id: row.account_id, not_before: row.not_before, result };
 }
 
 // ---------- paired Macs ----------

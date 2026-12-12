@@ -3,13 +3,13 @@ export interface Job {
   id: string;
   account_id: string;
   username: string;
-  op: 'read_inbox' | 'read_thread' | 'send_dm' | 'like_post';
+  op: 'read_inbox' | 'read_thread' | 'send_dm' | 'like_post' | 'comment' | 'post' | 'reel' | 'story' | 'repost' | 'unlike_post' | 'undo_repost' | 'delete_comment' | 'delete_post' | 'edit_caption' | 'delete_story' | 'unsend_dm';
   args: Record<string, unknown>;
 }
 
 export type JobOutcome =
   | { ok: true; result: Record<string, unknown> }
-  | { ok: false; error: string; code?: 'blocked' | 'needs_login' | 'paced' };
+  | { ok: false; error: string; code?: 'blocked' | 'needs_login' | 'not_supported' };
 
 export class Unauthorized extends Error {}
 
@@ -35,7 +35,8 @@ export function createApi(baseUrl: string, token: string, fetchImpl: typeof fetc
   }
   return {
     async nextJob(waitSeconds, signal) {
-      const body = (await call(`/agent/jobs?wait=${waitSeconds}`, {
+      const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
+      const body = (await call(`/agent/jobs?wait=${waitSeconds}&tz=${tz}`, {
         method: 'GET',
         signal,
         timeoutMs: (waitSeconds + 15) * 1000,

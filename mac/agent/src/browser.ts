@@ -1,24 +1,30 @@
 // Drives instagram.com in a real, visible Google Chrome with its own saved profile per account,
 // so every action looks like a person using the website from this computer.
-// Never logs page text, usernames' messages or anything the owner wrote.
-import { chromium, type BrowserContext, type Page } from 'playwright-core';
+// Never logs page text, captions, comments or anything the owner wrote.
+import { chromium, devices, type BrowserContext, type Page } from 'playwright-core';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs';
-import { Blocked, NeedsLogin, NotSent, type Driver, type Message, type Thread } from './driver.ts';
-import { blockSignal, loginSignal } from './pacing.ts';
+import { Blocked, NeedsLogin, type Driver, type Message, type Thread } from './driver.ts';
+import { pause, tap, timing, typeLikeAPerson, visible } from './human.ts';
+import * as ig from './ig-steps.ts';
+import * as undo from './ig-undo.ts';
 import { loginLockFile, pidAlive, profileDir } from './paths.ts';
 
-export const IG = 'https://www.instagram.com';
+export const IG = ig.IG;
 const IDLE_CLOSE_MS = 90_000;
-
-const pause = (min: number, max: number) => new Promise((r) => setTimeout(r, min + Math.random() * (max - min)));
 
 export const launchOptions = () => ({
   channel: 'chrome',
   headless: false,
-  viewport: null,
+  viewport: null as null | { width: number; height: number },
   ignoreDefaultArgs: ['--enable-automation'],
   args: ['--disable-blink-features=AutomationControlled'],
 });
+
+// Instagram's mobile website is the only place a story can be uploaded from a browser. A context cannot
+// switch to mobile after it starts, so a story job closes the account's desktop Chrome, relaunches the same
+// profile with phone settings (an Android Chrome descriptor, which matches a Chromium engine), does the
+// upload, closes it, and the next job reopens the desktop one.
+export const MOBILE = devices['Pixel 7'];
 
 // A login window holds the profile; the agent must not open a second Chrome on it.
 function loginInProgress(id: string): boolean {
@@ -41,42 +47,60 @@ export function chromeHoldsProfile(id: string): boolean {
   }
 }
 
+export interface DriverOptions {
+  // Tests: skip pauses and typing delays, run Chrome headless, and prepare each new context.
+  fast?: boolean;
+  headless?: boolean;
+  onContext?: (ctx: BrowserContext, mobile: boolean) => Promise<void>;
+}
+
 interface Session {
   ctx: BrowserContext;
+  mobile: boolean;
+  verified?: boolean; // signed-in username already checked for this browser context
   idle?: ReturnType<typeof setTimeout>;
 }
 
-async function assertNotBlocked(p: Page) {
-  if (loginSignal(p.url())) throw new NeedsLogin('Instagram is asking to sign in');
-  const text = await p.locator('body').innerText().catch(() => '');
-  const signal = blockSignal(p.url(), text);
-  if (signal) throw new Blocked(signal);
-}
+const assertNotBlocked = ig.assertNotBlocked;
 
-async function typeLikeAPerson(p: Page, text: string) {
-  const lines = text.split('\n');
-  for (const [i, line] of lines.entries()) {
-    if (line) await p.keyboard.type(line, { delay: 35 + Math.random() * 70 });
-    if (i < lines.length - 1) await p.keyboard.press('Shift+Enter');
-  }
-}
-
-export function createBrowserDriver(): Driver {
+export function createBrowserDriver(opts: DriverOptions = {}): Driver {
+  if (opts.fast) timing.scale = 0;
   const sessions = new Map<string, Session>();
+  const owners = new Map<string, string>();
+  const threadCaches = new Map<string, Map<string, string>>(); // per account: username -> thread path
+  const threads = (id: string) => threadCaches.get(id) ?? threadCaches.set(id, new Map()).get(id)!;
 
-  async function page(id: string): Promise<Page> {
+  async function page(id: string, mobile: boolean): Promise<Page> {
     if (loginInProgress(id)) throw new NeedsLogin('a sign-in window is open for this account');
     let s = sessions.get(id);
+    if (s && s.mobile !== mobile) {
+      await closeSession(id);
+      s = undefined;
+    }
     if (!s) {
       const dir = profileDir(id);
       mkdirSync(dir, { recursive: true });
-      const ctx = await chromium.launchPersistentContext(dir, launchOptions());
-      s = { ctx };
+      const o = launchOptions();
+      const ctx = await chromium.launchPersistentContext(dir, {
+        ...o,
+        headless: opts.headless ?? o.headless,
+        ...(mobile
+          ? {
+              userAgent: MOBILE.userAgent,
+              viewport: MOBILE.viewport,
+              deviceScaleFactor: MOBILE.deviceScaleFactor,
+              isMobile: true,
+              hasTouch: true,
+            }
+          : {}),
+      });
+      s = { ctx, mobile };
       const mine = s;
       ctx.on('close', () => {
         if (sessions.get(id) === mine) sessions.delete(id);
       });
       sessions.set(id, s);
+      await opts.onContext?.(ctx, mobile);
     }
     const hasSession = (await s.ctx.cookies(IG)).some((c) => c.name === 'sessionid' && c.value);
     if (!hasSession) {
@@ -102,147 +126,126 @@ export function createBrowserDriver(): Driver {
     s.idle.unref();
   }
 
-  async function run<T>(id: string, fn: (p: Page) => Promise<T>): Promise<T> {
+  async function run<T>(id: string, fn: (p: Page) => Promise<T>, mobile = false): Promise<T> {
     try {
-      return await fn(await page(id));
+      const p = await page(id, mobile);
+      const s = sessions.get(id);
+      if (s && !s.verified) {
+        // First action after each Chrome launch: the signed-in user must be the account's owner.
+        try {
+          await ig.verifyIdentity(p, owners.get(id) ?? '');
+        } catch (e) {
+          await closeSession(id);
+          throw e;
+        }
+        s.verified = true;
+      }
+      return await fn(p);
     } finally {
-      touch(id);
+      if (mobile) await closeSession(id); // the next job reopens the desktop Chrome
+      else touch(id);
     }
   }
 
   return {
+    expectOwner: (id, username) => void owners.set(id, username),
+
+    // Rows show display names only. Opening one to learn its username would show the sender "Seen", so none is opened.
     readInbox: (id, limit) =>
-      run(id, async (p) => {
-        await p.goto(`${IG}/direct/inbox/`, { waitUntil: 'domcontentloaded' });
-        await pause(2500, 4000);
-        await assertNotBlocked(p);
-        const rows = await p.evaluate((max) => {
-          const links = Array.from(document.querySelectorAll<HTMLElement>('a[href^="/direct/t/"], [role="listitem"]'));
-          const out: { lines: string[]; unread: boolean }[] = [];
-          for (const el of links) {
-            const lines = el.innerText.split('\n').map((l) => l.trim()).filter(Boolean);
-            if (lines.length < 1) continue;
-            const unread = lines.some((l) => /^unread$/i.test(l)) ||
-              Array.from(el.querySelectorAll<HTMLElement>('span')).some((s) => Number(getComputedStyle(s).fontWeight) >= 600 && s.innerText.trim() === lines[1]);
-            out.push({ lines: lines.filter((l) => !/^unread$/i.test(l)), unread });
-            if (out.length >= max) break;
-          }
-          return out;
-        }, limit);
-        const threads: Thread[] = rows.map((r) => ({
-          username: r.lines[0] ?? '',
-          preview: r.lines[1] ?? '',
-          unread: r.unread,
-        }));
-        return threads.filter((t) => t.username);
-      }),
+      run(id, async (p) =>
+        (await undo.inboxRows(p)).slice(0, limit).map((r) => ({ name: r.lines[0], preview: r.lines[1], unread: r.unread })),
+      ),
 
     readThread: (id, username, limit) =>
       run(id, async (p) => {
-        await p.goto(`${IG}/direct/inbox/`, { waitUntil: 'domcontentloaded' });
-        await pause(2500, 4000);
-        await assertNotBlocked(p);
-        const rows = p.locator('a[href^="/direct/t/"], [role="listitem"]');
-        const idx = await rows.evaluateAll(
-          (els, u) => els.findIndex((e) => (e as HTMLElement).innerText.split('\n').some((l) => l.trim().toLowerCase() === u)),
-          username,
-        );
-        const target = idx >= 0 ? rows.nth(idx) : p.getByRole('listitem').or(p.getByRole('button')).filter({ hasText: username }).first();
-        await target.click({ timeout: 10_000 }).catch(() => {
-          throw new NotSent('no inbox thread found for that username');
-        });
-        await pause(3000, 5000);
-        await assertNotBlocked(p);
-        const messages = await p.evaluate((max) => {
-          const main = document.querySelector<HTMLElement>('[role="main"], main') ?? document.body;
-          const mid = main.getBoundingClientRect();
-          const center = mid.left + mid.width / 2;
-          const rows = Array.from(main.querySelectorAll<HTMLElement>('div[role="row"]'));
-          const out: { from: 'me' | 'them'; text: string }[] = [];
-          for (const row of rows) {
-            const text = row.innerText.trim();
-            if (!text) continue;
-            const bubbles = Array.from(row.querySelectorAll<HTMLElement>('div[dir="auto"]')).filter((b) => b.innerText.trim());
-            const bubble = bubbles.at(-1);
-            if (!bubble) continue;
-            const r = bubble.getBoundingClientRect();
-            out.push({ from: r.left + r.width / 2 > center ? 'me' : 'them', text: bubble.innerText.trim() });
-          }
-          return out.slice(-max);
-        }, limit);
-        return messages as Message[];
+        await undo.openThread(p, 'read_thread', username, threads(id));
+        return (await undo.readMessages(p)).slice(-limit);
       }),
 
     sendDm: (id, username, text, imagePath) =>
       run(id, async (p) => {
-        if (imagePath && !existsSync(imagePath)) throw new NotSent('image file missing');
-        await p.goto(`${IG}/direct/inbox/`, { waitUntil: 'domcontentloaded' });
-        await pause(2500, 5000);
-        await assertNotBlocked(p);
-
-        await p.locator('svg[aria-label="New message"]').first().click();
-        const dialog = p.getByRole('dialog');
-        await dialog.locator('input[name="queryBox"]').click();
-        await pause(400, 900);
-        await typeLikeAPerson(p, username);
-        await pause(2500, 4000);
-        // Pick the result whose handle matches exactly, never a lookalike.
-        const boxes = dialog.locator('input[name="IGDRecipientContactSearchResultCheckbox"]');
-        const idx = await boxes.evaluateAll(
-          (els, u) =>
-            els.findIndex((e) => {
-              let n: HTMLElement | null = e as HTMLElement;
-              for (let i = 0; i < 8 && n; i++) {
-                n = n.parentElement;
-                if (n && n.innerText.trim().split('\n').length >= 2) break;
-              }
-              return !!n && n.innerText.split('\n').some((l) => l.trim().toLowerCase() === u);
-            }),
-          username,
-        );
-        if (idx < 0) throw new NotSent('no exact search result for that username');
-        await boxes.nth(idx).click({ force: true });
-        await pause(600, 1400);
-        await dialog.getByRole('button', { name: /^chat$/i }).click();
-        await pause(3000, 5000);
-        await assertNotBlocked(p);
+        if (imagePath && !existsSync(imagePath)) throw new Error('image file missing');
+        await undo.openThread(p, 'send_dm', username, threads(id));
 
         const composer = p.locator('div[role="textbox"][contenteditable="true"]').last();
         await composer.waitFor({ timeout: 15_000 });
         await composer.click();
         await typeLikeAPerson(p, text);
         await pause(800, 2000);
+        // A message Instagram refuses stays on screen marked "Failed to send" and is gone after a reload.
+        const failures = () => p.getByText(/^failed to send$/i).count();
+        const failedBefore = await failures();
         await p.keyboard.press('Enter');
         await pause(3000, 5000);
         await assertNotBlocked(p);
         if ((await composer.innerText()).trim()) throw new Error('text still in the message box; send may have failed');
+        if ((await failures()) > failedBefore) throw new Error('send_dm: Instagram refused the message ("Failed to send"); it was not sent');
+        const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
+        const newest = (await undo.readMessages(p)).slice(-3);
+        if (!newest.some((m) => m.from === 'me' && flat(m.text) === flat(text))) {
+          throw new Error('send_dm: the message does not show in the conversation; it may or may not have gone out, so it was not retried');
+        }
 
         if (!imagePath) return undefined;
-        // Instagram hides the photo button in a new chat until the person replies.
+        const notSent = (why: string) => `text sent; picture NOT sent (${why})`;
         const file = p.locator('input[type="file"]');
-        if (!(await file.count())) return 'text sent; image NOT sent (no photo button in this chat yet - send it after they reply)';
+        if (!(await file.count())) return notSent('this chat has no photo button yet; send it after they reply');
         await file.last().setInputFiles(imagePath);
-        await pause(2500, 4000);
-        await p.keyboard.press('Enter');
-        await pause(4000, 7000);
+        const chip = p.locator('[aria-label^="Remove attachment"]');
+        if (!(await visible(chip, 10_000))) return notSent('Instagram did not take the file');
+        await pause(800, 2000);
+        await tap('send_dm', 'the Send button', p.locator('[role="button"]:has([aria-label="Send"]), [role="button"][aria-label="Send"]'));
+        await pause(5000, 8000);
         await assertNotBlocked(p);
-        return 'text and image sent';
+        if ((await chip.count()) > 0) return notSent('it is still waiting in the message box');
+        if ((await failures()) > failedBefore) return notSent('Instagram refused it; pictures are allowed only after the person accepts the chat');
+        return 'text and picture sent';
       }),
 
     likePost: (id, url) =>
       run(id, async (p) => {
-        if (!/^https:\/\/www\.instagram\.com\/(p|reel)\//.test(url)) throw new NotSent('url must be an instagram.com /p/ or /reel/ link');
-        await p.goto(url, { waitUntil: 'domcontentloaded' });
-        await pause(3000, 6000);
-        await assertNotBlocked(p);
-        if (await p.locator('svg[aria-label="Unlike"]').first().isVisible().catch(() => false)) return;
-        await p.locator('svg[aria-label="Like"]').first().click();
-        await pause(1500, 3000);
-        await assertNotBlocked(p);
+        if (!/^https:\/\/www\.instagram\.com\/(p|reel)\//.test(url)) throw new Error('url must be an instagram.com /p/ or /reel/ link');
+        await undo.like(p, url);
       }),
+
+    comment: (id, url, text) =>
+      run(id, async (p) => {
+        await ig.openPost(p, 'comment', url);
+        const box = await ig.typeComment(p, text);
+        await ig.submitComment(p, box);
+      }),
+
+    post: (id, owner, files, caption) => publish(id, 'post', owner, files, caption),
+    reel: (id, owner, file, caption) => publish(id, 'reel', owner, [file], caption),
+
+    story: (id, file) => run(id, (p) => ig.storyUpload(p, file, (since) => undo.hasStorySince(p, owners.get(id) ?? '', since)), true),
+
+    repost: (id, url) => run(id, (p) => ig.repost(p, url)),
+
+    unlikePost: (id, url) => run(id, (p) => undo.unlike(p, url)),
+    undoRepost: (id, url) => run(id, (p) => undo.undoRepost(p, url)),
+    deleteComment: (id, url, text) => run(id, (p) => undo.deleteComment(p, owners.get(id) ?? '', url, text)),
+    deletePost: (id, url) => run(id, (p) => undo.deletePost(p, url)),
+    editCaption: (id, url, caption) => run(id, (p) => undo.editCaption(p, url, caption)),
+    deleteStory: (id, which) => run(id, (p) => undo.deleteStory(p, owners.get(id) ?? '', which)),
+    unsendDm: (id, username, text) => run(id, (p) => undo.unsend(p, owners.get(id) ?? '', username, text, threads(id))),
 
     close: async () => {
       await Promise.all([...sessions.keys()].map(closeSession));
     },
   };
+
+  function publish(id: string, op: 'post' | 'reel', owner: string, files: string[], caption: string | undefined) {
+    return run(id, async (p) => {
+      const before = await ig.firstGridHref(p, owner);
+      await ig.openCreate(p, op);
+      await ig.chooseFiles(p, op, files);
+      await ig.advanceToDetails(p, op);
+      if (caption) await ig.writeCaption(p, op, caption);
+      await ig.share(p, op);
+      // Optional: the new post is the profile's first grid item, if it changed.
+      const after = await ig.firstGridHref(p, owner).catch(() => undefined);
+      return after && after !== before ? after : undefined;
+    });
+  }
 }

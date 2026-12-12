@@ -4,7 +4,6 @@ import { createBrowserDriver } from './browser.ts';
 import { createRunner } from './jobs.ts';
 import { login } from './login.ts';
 import { pidAlive } from './paths.ts';
-import { fileStore } from './store.ts';
 
 const url = process.env.SWITCHBOARD_URL;
 const token = process.env.SWITCHBOARD_TOKEN;
@@ -13,22 +12,24 @@ if (!url || !token) {
   process.exit(2);
 }
 const api = createApi(url, token);
-const [cmd, arg] = process.argv.slice(2);
+const [cmd, arg, who] = process.argv.slice(2);
 
 if (cmd === 'login') {
   if (!arg) {
-    console.error('usage: main.ts login <account_id>');
+    console.error('usage: main.ts login <account_id> [username]');
     process.exit(2);
   }
   try {
-    await login(arg, api);
+    // `login <account_id> [username]`: with a username, signing in as anyone else is rejected.
+    const problem = await login(arg, api, who);
+    if (problem) process.exit(3);
   } catch (e) {
     console.error(`login failed: ${(e instanceof Error ? e.message : 'error').split('\n')[0]}`);
     process.exit(1);
   }
 } else {
   const driver = createBrowserDriver();
-  const runner = createRunner({ api, driver, store: fileStore });
+  const runner = createRunner({ api, driver, baseUrl: url, token });
   const stop = new AbortController();
   const shutdown = () => stop.abort();
   process.on('SIGTERM', shutdown);

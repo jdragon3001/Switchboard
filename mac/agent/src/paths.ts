@@ -12,7 +12,6 @@ export function safeId(id: string): string {
 }
 
 export const profileDir = (id: string) => join(ROOT, safeId(id));
-export const pacingFile = (id: string) => join(ROOT, `${safeId(id)}.pacing.json`);
 export const loginLockFile = (id: string) => join(ROOT, `${safeId(id)}.login.lock`);
 
 export function pidAlive(pid: number): boolean {

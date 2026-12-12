@@ -160,7 +160,7 @@ final class AppModel {
     }
 
     func signIn(_ account: Account) {
-        supervisor.signIn(accountID: account.id)
+        supervisor.signIn(accountID: account.id, username: account.username)
     }
 
     func openAdmin() {
