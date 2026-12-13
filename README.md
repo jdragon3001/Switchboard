@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" alt="" width="96" height="96">
+
 # Switchboard
 
 **One Claude connector for every account you have.**

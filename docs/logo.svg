@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="50 50 412 412" role="img" aria-labelledby="title">
+  <title id="title">Switchboard</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#7580f2"/>
+      <stop offset="1" stop-color="#4b50c3"/>
+    </linearGradient>
+  </defs>
+  <rect x="50" y="50" width="412" height="412" rx="92.5" fill="url(#tile)"/>
+  <rect x="150" y="138" width="212" height="96" rx="48" fill="#fff"/>
+  <circle cx="314" cy="186" r="34" fill="#545cd1"/>
+  <rect x="150" y="278" width="212" height="96" rx="48" fill="#fff" opacity=".38"/>
+  <circle cx="198" cy="326" r="34" fill="#fff"/>
+</svg>

@@ -12,3 +12,5 @@ data/
 .cursor/
 AGENTS.md
 CLAUDE.md
+.vscode/
+.codegraph/
