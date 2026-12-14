@@ -75,20 +75,22 @@ document.querySelectorAll('[data-n]').forEach(b=>b.onclick=(e)=>{e.preventDefaul
   if('${verb}'==='Accept')act({ev:'accept',name:n}); else{$('q').style.display='block';$('yes').onclick=()=>act({ev:'withdraw',name:n}).then(()=>{$('q').style.display='none'})}});`);
 
 const post = () => w.deleted ? page('<main>This post cannot be displayed</main>') : page(`<main>
-  <button aria-label="Open control menu for post by Jane" id="menu">…</button>
-  <button aria-label="Reaction button state: ${w.liked ? 'Like' : 'no reaction'}" id="like">1</button><button aria-label="Comment">Comment</button><button aria-label="Repost" id="rp">2</button>
+  <button aria-label="Open control menu for post by Jane" id="menu" aria-expanded="false">…</button>
+  <button aria-label="Reaction button state: ${w.liked ? 'Like' : 'no reaction'}" id="like">1</button><button aria-label="Comment">Comment</button><button aria-label="Repost" id="rp" aria-expanded="false">2</button>
   <div id="pop" style="display:none"></div>
   <div><div><div role="textbox" contenteditable="true" aria-label="Text editor for creating comment" id="cb" style="min-height:20px"></div></div><button aria-label="Show Emoji Picker">e</button><button id="cs">Comment</button></div>
-  <div id="cl">${w.comments.map(([a, t], i) => `<div id="replaceableComment_urn:li:comment:(share:1,${i})"><a href="https://www.linkedin.com/in/${a}/">${a}</a><button aria-label="View more options for ${a}’s comment." data-c="${i}">…</button><span data-testid="expandable-text-box">${t}</span><svg aria-label="Reaction button state: no reaction"></svg></div>`).join('')}</div>
+  <div id="cl">${w.comments.map(([a, t], i) => `<div id="replaceableComment_urn:li:comment:(share:1,${i})"><a href="https://www.linkedin.com/in/${a}/">${a}</a><button aria-label="View more options for ${a}’s comment." aria-expanded="false" data-c="${i}">…</button><span data-testid="expandable-text-box">${t}</span><svg aria-label="Reaction button state: no reaction"></svg></div>`).join('')}</div>
   <div role="dialog" id="q" style="display:none"><button id="yes">Delete</button></div>
-  <dialog id="share"><div role="button">Post to Anyone</div><div role="textbox" contenteditable="true" id="ed" style="min-height:20px"></div><button id="pb">Post</button></dialog><div role="alert" id="toast"></div></main>`, `
+  <dialog id="share"><div role="button">Post to Anyone</div><div role="textbox" contenteditable="true" id="ed" style="min-height:20px"></div><button id="pb">Repost</button></dialog><div role="alert" id="toast"></div></main>`, `
 $('like').onclick=()=>act({ev:'like'}).then(()=>{const on=/no reaction/.test($('like').getAttribute('aria-label'));$('like').setAttribute('aria-label','Reaction button state: '+(on?'Like':'no reaction'))});
 $('cs').onclick=()=>{const t=$('cb').innerText;act({ev:'comment',text:t}).then(()=>location.reload())};
 const ask=(o)=>{$('q').style.display='block';$('yes').onclick=()=>act(o).then(()=>{$('q').style.display='none'})};
-$('menu').onclick=()=>{$('pop').style.display='block';$('pop').innerHTML='<div role="menuitem">Save</div>'+('${w.quirk}'==='notmine'?'':'<div role="menuitem" id="dp">Delete post</div>');if($('dp'))$('dp').onclick=()=>ask({ev:'delete-post'})};
-document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{$('pop').style.display='block';$('pop').innerHTML='<div role="button">Edit</div><div role="button" id="dc">Delete</div>';$('dc').onclick=()=>ask({ev:'delete-comment',i:+b.dataset.c})});
+const opened=(b)=>b.setAttribute('aria-expanded','true');
+$('menu').onclick=()=>{opened($('menu'));$('pop').style.display='block';$('pop').innerHTML='<div role="menuitem">Save</div>'+('${w.quirk}'==='notmine'?'':'<div role="menuitem" id="dp">Delete post</div>');if($('dp'))$('dp').onclick=()=>ask({ev:'delete-post'})};
+document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{opened(b);$('pop').style.display='block';$('pop').innerHTML='<div role="button">Edit</div><div role="button" id="dc">Delete</div>';$('dc').onclick=()=>ask({ev:'delete-comment',i:+b.dataset.c})});
 const ok=()=>{$('toast').innerHTML='Repost successful. <a href="/feed/update/urn:li:share:7480736216980582499/">View repost</a>'};
-$('rp').onclick=()=>{$('pop').style.display='block';$('pop').innerHTML='<div role="button" id="r1">Repost with thoughts</div><div role="button" id="r2">Repost instantly</div>';
+// The first click opens nothing, as on LinkedIn when the page still scrolls.
+let early=true; $('rp').onclick=()=>{if(early)return early=false;opened($('rp'));$('pop').style.display='block';$('pop').innerHTML='<div role="button" id="r1">Repost with thoughts</div><div role="button" id="r2">Repost instantly</div>';
   $('r1').onclick=()=>{$('pop').style.display='none';$('share').showModal()};$('r2').onclick=()=>act({ev:'repost',text:''}).then(ok)};
 $('pb').onclick=()=>act({ev:'repost',text:$('ed').innerText}).then(()=>{$('share').close();ok()});`);
 

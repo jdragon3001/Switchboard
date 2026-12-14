@@ -442,6 +442,18 @@ const postMenu = (p: Page) => p.locator('main button[aria-label^="Open control m
 const menuItem = (p: Page, name: string) =>
   p.locator('[role="menuitem"], [role="button"], button').filter({ hasText: new RegExp(`^\\s*${name}\\s*$`) }).filter({ visible: true });
 
+/** Opens a menu. LinkedIn closes one when the page scrolls, as it does when the click itself brings the button into view. */
+async function openMenu(p: Page, op: string, what: string, loc: Locator) {
+  const b = await need(op, what, loc);
+  for (let i = 0; i < 3; i++) {
+    await b.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => { /* the click below says so when it cannot be reached */ });
+    await pause(800, 1500);
+    await tap(op, what, b);
+    if (await until(async () => (await b.getAttribute('aria-expanded')) === 'true', 2500)) return;
+  }
+  throw new Error(`${op}: ${what} opened no menu; nothing was done`);
+}
+
 async function openPost(p: Page, op: string, url: string) {
   await open(p, url);
   if (!(await visible(reaction(p), 15_000))) throw new Error(`${op}: the post did not open; it may be deleted or not visible to this account. Nothing was done`);
@@ -520,7 +532,7 @@ export async function deleteComment(p: Page, owner: string, url: string, text: s
   };
   const before = await count();
   if (!before) throw new Error("delete_comment: no comment of this account has exactly that text; nothing was deleted");
-  await p.locator(TARGET).click();
+  await openMenu(p, 'delete_comment', "the comment's menu", p.locator(TARGET));
   await tap('delete_comment', 'Delete in the comment menu', menuItem(p, 'Delete'));
   await tap('delete_comment', 'the Delete button in the question', button(dialog(p).first(), 'Delete'));
   await pause(2000, 3500);
@@ -531,7 +543,7 @@ export async function deleteComment(p: Page, owner: string, url: string, text: s
 
 export async function deletePost(p: Page, url: string): Promise<void> {
   await openPost(p, 'delete_post', url);
-  await tap('delete_post', "the post's menu", postMenu(p));
+  await openMenu(p, 'delete_post', "the post's menu", postMenu(p));
   const item = menuItem(p, 'Delete post');
   if (!(await visible(item, 5000))) throw new Error("delete_post: the menu has no Delete, so this is probably not the account's own post; nothing was deleted");
   await item.first().click();
@@ -559,7 +571,7 @@ async function publish(p: Page, op: string, text: string | undefined): Promise<s
     await pause(1000, 2500);
     if (flat(await editor.innerText()) !== flat(text)) throw new Error(`${op}: the editor does not hold exactly the text; nothing was posted`);
   }
-  const post = button(box, 'Post');
+  const post = button(box, /^(Post|Repost)$/);
   if (!(await until(() => post.isEnabled(), 120_000))) throw new Error(`${op}: the Post button stayed off; nothing was posted`);
   await post.click();
   return confirmed(p, op);
@@ -599,7 +611,7 @@ export async function post(p: Page, text: string | undefined, files: string[]): 
 
 export async function repost(p: Page, url: string, text?: string): Promise<string | undefined> {
   await openPost(p, 'repost', url);
-  await tap('repost', 'the Repost button', p.locator('main button[aria-label^="Repost"]'));
+  await openMenu(p, 'repost', 'the Repost button', p.locator('main button[aria-label^="Repost"]'));
   const choice = menuItem(p, text ? 'Repost with thoughts' : 'Repost instantly');
   if (!(await visible(choice, 5000))) {
     const choices = p.locator('[role="menuitem"], [role="button"], button').filter({ hasText: text ? /^\s*Repost with/ : /^\s*(Repost instantly|Instantly repost)/ }).filter({ visible: true });
