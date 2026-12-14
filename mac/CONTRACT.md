@@ -18,7 +18,8 @@ macOS Keychain (service `Switchboard`, accounts `token` and `base_url`).
   "admin_url": "https://…/admin",
   "accounts": [
     { "id": "abc", "app": "Google", "provider": "google", "label": "Foundry", "name": "jack@…", "status": "active" },
-    { "id": "def", "app": "Instagram", "provider": "instagram", "label": "Binary Heart main", "name": "@binaryheart", "username": "binaryheart", "status": "active" | "needs_login" | "needs_reauth" }
+    { "id": "def", "app": "Instagram", "provider": "instagram", "label": "Binary Heart main", "name": "@binaryheart", "username": "binaryheart", "status": "active" | "needs_login" | "needs_reauth" },
+    { "id": "ghi", "app": "LinkedIn", "provider": "linkedin", "label": "Me", "name": "in/jane-doe", "username": "jane-doe", "status": "active" }
   ],
   "approvals": [
     { "id": "ap_…", "created_at": 1765400000000, "expires_at": 1765400600000,
@@ -35,19 +36,19 @@ macOS Keychain (service `Switchboard`, accounts `token` and `base_url`).
 ### `POST /agent/session` → `{"ok":true}` with the admin session cookie (`sb_session`, 12 hours)
 The app puts the cookie in its own window, so the owner sees the whole admin site there without a password. Links to other
 hosts (Google or Slack sign-in, guides) open in the default browser. `switchboard://signin/<account id>` starts the
-Instagram sign-in for that account, from the app's window or from any browser on this Mac.
+Instagram or LinkedIn sign-in for that account, from the app's window or from any browser on this Mac.
 
 ### `POST /agent/approvals/:id` body `{"decision":"approve"|"deny"}` → `{"status":"approved"|"denied"|"expired"}`
 
 ### `GET /agent/jobs?wait=25&tz=America/New_York` (long poll, max 25 s)
 `tz` is the Mac's IANA time zone; the Worker uses it for active hours.
 The Mac polls without a break, also while a job runs: a Mac unseen for 40 s counts as off, and the Worker then
-refuses new Instagram actions (`mac_offline`) unless the owner chose to queue them.
+refuses new Instagram and LinkedIn actions (`mac_offline`) unless the owner chose to queue them.
 The Mac stops a job after 20 minutes; the Worker calls one lost after 40 and never hands it out again. Outside media
 links must be https, and the Mac refuses any that lead into a private network, also after a redirect.
 `{"job": null}` or
 ```json
-{ "job": { "id": "jb_…", "account_id": "def", "username": "binaryheart", "op": "read_inbox" | "read_thread" | "send_dm" | "like_post" | "comment" | "post" | "reel" | "story" | "repost" | "unlike_post" | "undo_repost" | "delete_comment" | "delete_post" | "edit_caption" | "delete_story" | "unsend_dm" | "accept_request" | "delete_request", "args": { } } }
+{ "job": { "id": "jb_…", "account_id": "def", "username": "binaryheart", "op": "read_inbox" | "read_thread" | "send_dm" | "like_post" | "comment" | "post" | "reel" | "story" | "repost" | "unlike_post" | "undo_repost" | "delete_comment" | "delete_post" | "edit_caption" | "delete_story" | "unsend_dm" | "accept_request" | "delete_request" | "li_…", "args": { } } }
 ```
 Taking a job marks it running; the Worker hands each job out once, and only once it is due: the Worker spaces
 actions out itself (see Limits), so the Mac runs every job it gets straight away. Ops and args:
@@ -80,13 +81,30 @@ anything when the target is missing or ambiguous:
 - `accept_request` `{ "username" }` → `{ "accepted": true, "note"?: "…" }` (a note when the chat was already open)
 - `delete_request` `{ "username" }` → `{ "deleted": true }` (only a waiting request, never an accepted chat)
 
+LinkedIn ops start with `li_`, so a Mac app older than them answers "unknown op" instead of running them on Instagram.
+`username` is the end of a profile link, or the id LinkedIn gives a person (`ACo…`, whose case matters); `url` is always
+`https://www.linkedin.com/feed/update/urn:li:<activity|share|ugcPost>:<number>/`:
+- `li_find_people` `{ "query", "limit"? }` → `{ "people": [{ "name", "username", "degree": "1st"|"2nd"|"3rd+"|"You", "headline", "place" }] }`
+- `li_read_inbox` `{ "limit"? }` → `{ "threads": [{ "name", "username"?, "preview", "when", "unread" }] }` (opens no chat; no
+  username for a group chat or when two people share the name)
+- `li_read_thread` `{ "username", "limit"? }` → `{ "messages": … }` as in `read_thread` (marks the chat read)
+- `li_send_dm` `{ "username", "text"?, "media"?: [Media] (one) }` → `{ "sent": true }`. `not_supported` when not connected: it never sends InMail.
+- `li_connect` `{ "username", "note"? }` → `{ "invited": true, "with_note": boolean, "note"?: "…" }`, reported only once the invitation
+  shows in the list of sent ones. `not_supported`, with nothing sent, when no notes are left or no invitation is offered.
+- `li_withdraw_invite`, `li_accept_invite` `{ "username" }` → `{ "withdrawn": true }`, `{ "accepted": true }`
+- `li_read_invites` `{ "limit"? }` → `{ "invites": [{ "name", "username", "about" }] }`
+- `li_post` `{ "text"?, "media"?: [Media] (up to 9 pictures, or one video) }` → `{ "posted": true, "url"? }`
+- `li_comment` `{ "url", "text" }` → `{ "commented": true }`; `li_delete_comment` `{ "url", "text" }` → `{ "deleted": true }` (own, exact text, newest)
+- `li_like_post`, `li_unlike_post` `{ "url" }` → `{ "liked": true }`, `{ "unliked": true }`, with a `note` when nothing needed doing
+- `li_repost` `{ "url", "text"? }` → `{ "reposted": true, "url"? }`; `li_delete_post` `{ "url" }` → `{ "deleted": true }`
+
 `Media` is `{ "url": "https://…", "kind": "image" | "video" }`. When the URL starts with the Worker's base URL
 (`…/agent/media/<id>`), the Mac must send its device bearer token to download it (the Worker streams the file from
 the connected app that holds it). Other https URLs are downloaded without credentials. The Mac downloads every Media item
 to a temp file before acting and deletes it after. Max 100 MB per item.
 
 ### `POST /agent/jobs/:id` body `{"ok":true,"result":{…}}` or `{"ok":false,"error":"short message","code"?:"blocked"|"needs_login"|"not_supported"}` → `{"ok":true}`
-`code: "needs_login"` also marks the account `needs_login`. `blocked` means Instagram showed a challenge, block or
+`code: "needs_login"` also marks the account `needs_login`. `blocked` means the site showed a challenge, block or
 "we limit how often" notice; the Worker records it and warns before the next action on that account.
 
 ### `GET /agent/media/:id`
@@ -95,7 +113,7 @@ Streams a file the Worker prepared for a job (bearer token required). 404 once t
 ## Limits
 
 The Worker owns the recommended limits (per account, editable on the admin Settings page): a daily cap, a
-randomised gap between actions of the same kind, active hours, and a pause after Instagram blocks. It delays a job
+randomised gap between actions of the same kind, active hours, and a pause after the site blocks. It delays a job
 (holds it back from `/agent/jobs`) to respect the gap and active hours, and refuses an action over the daily cap or
 during a pause unless the owner chose to push through. The Mac no longer refuses jobs for pacing; it keeps block
 detection and reports `blocked`.
@@ -103,11 +121,12 @@ detection and reports `blocked`.
 ### `POST /agent/files?name=<file name>` with the file's bytes as the body and its type as `Content-Type` → `{"file":"upload:…"}`
 Keeps a picture or video from a chat for a day, encrypted, up to 20 MB.
 
-### `POST /agent/instagram/:account_id/status` body `{"status":"active"|"needs_login"}` → `{"ok":true}`
-The Mac reports this after the owner finishes signing in (session cookie present) or when it finds the session gone.
+### `POST /agent/accounts/:account_id/status` body `{"status":"active"|"needs_login"}` → `{"ok":true}`
+The Mac reports this after the owner finishes signing in (session cookie present) or when it finds the session gone. `/agent/instagram/…`
+is the same endpoint under the name Mac apps before LinkedIn call.
 
 ## Mac-side rules
-- One Chrome profile per Instagram account: `~/Library/Application Support/Switchboard/instagram/<account_id>/`.
+- One Chrome profile per account: `~/Library/Application Support/Switchboard/<instagram|linkedin>/<account_id>/`.
 - One browser action at a time per account; block detection per account (ported from social-mgr). Human-like
   pauses and typing stay; daily caps and gaps live on the Worker.
 - Never log message text, tokens or usernames' message contents; log job id, op and outcome only.

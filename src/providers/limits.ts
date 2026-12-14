@@ -2,6 +2,7 @@
 // active hours, and a pause after the site blocks the account. They are advice: the owner can push through.
 import type { Env } from '../config.ts';
 import * as repo from '../db.ts';
+import type { Provider } from './kit.ts';
 
 export interface ActionLimit {
   perDay: number;
@@ -33,6 +34,21 @@ export const INSTAGRAM_LIMITS: Limits = {
   pauseHours: 48,
 };
 
+/** LinkedIn publishes none either. Invitations are the risky part: people report about 100 a week as the ceiling. */
+export const LINKEDIN_LIMITS: Limits = {
+  actions: {
+    li_connect: { perDay: 12, gapMin: 5, gapMax: 15 },
+    li_send_dm: { perDay: 20, gapMin: 3, gapMax: 7 },
+    li_comment: { perDay: 15, gapMin: 3, gapMax: 8 },
+    li_like_post: { perDay: 30, gapMin: 1, gapMax: 3 },
+    li_post: { perDay: 2, gapMin: 60, gapMax: 120 },
+    li_repost: { perDay: 3, gapMin: 30, gapMax: 60 },
+    li_accept_invite: { perDay: 30, gapMin: 1, gapMax: 3 },
+  },
+  hours: [8, 20],
+  pauseHours: 72,
+};
+
 export const ACTION_NAMES: Record<string, string> = {
   send_dm: 'DMs',
   like_post: 'likes',
@@ -41,12 +57,19 @@ export const ACTION_NAMES: Record<string, string> = {
   reel: 'reels',
   story: 'stories',
   repost: 'reposts',
+  li_connect: 'invitations',
+  li_send_dm: 'messages',
+  li_comment: 'comments',
+  li_like_post: 'likes',
+  li_post: 'posts',
+  li_repost: 'reposts',
+  li_accept_invite: 'accepted invitations',
 };
 
 const key = (accountId: string) => `limits:${accountId}`;
 const blockedKey = (accountId: string) => `blocked:${accountId}`;
 
-export async function limitsFor(env: Env, accountId: string, defaults = INSTAGRAM_LIMITS): Promise<Limits> {
+export async function limitsFor(env: Env, accountId: string, defaults: Limits): Promise<Limits> {
   const raw = await repo.getSetting(env.db, key(accountId));
   if (!raw) return defaults;
   try {
@@ -106,8 +129,15 @@ export interface Plan {
 }
 
 /** Works out when an action should run and whether it breaks a recommended limit. */
-export async function plan(env: Env, accountId: string, op: string, now = Date.now()): Promise<Plan> {
-  const limits = await limitsFor(env, accountId);
+export async function plan(
+  env: Env,
+  accountId: string,
+  op: string,
+  provider: Provider,
+  now = Date.now(),
+): Promise<Plan> {
+  if (provider.auth.kind !== 'browser') return { runAt: now, over: [] };
+  const limits = await limitsFor(env, accountId, provider.auth.limits);
   const a = limits.actions[op];
   if (!a) return { runAt: now, over: [] };
   const tz = await timezone(env);
@@ -121,7 +151,7 @@ export async function plan(env: Env, accountId: string, op: string, now = Date.n
   const blockedAt = Number((await repo.getSetting(env.db, blockedKey(accountId))) ?? 0);
   if (blockedAt && now - blockedAt < limits.pauseHours * 3600_000)
     over.push(
-      `Instagram blocked or challenged this account ${Math.round((now - blockedAt) / 3600_000)} h ago; the recommended pause is ${limits.pauseHours} h.`,
+      `${provider.displayName} blocked or challenged this account ${Math.round((now - blockedAt) / 3600_000)} h ago; the recommended pause is ${limits.pauseHours} h.`,
     );
   const gap = (a.gapMin + Math.random() * Math.max(a.gapMax - a.gapMin, 0)) * 60_000;
   const afterGap = Math.max(now, (stats.last ?? 0) + gap);

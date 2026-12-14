@@ -21,7 +21,7 @@ export interface Account {
   label: string;
   external_id: string;
   display_name: string;
-  /** needs_login: an Instagram account whose browser on the Mac is signed out. */
+  /** needs_login: an Instagram or LinkedIn account whose browser on the Mac is signed out. */
   status: 'active' | 'needs_reauth' | 'needs_login';
   scopes: string;
   created_at: number;

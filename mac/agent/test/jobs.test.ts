@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createApi } from '../src/api.ts';
-import { Blocked, NeedsLogin, NotSupported, type Driver } from '../src/driver.ts';
+import { Blocked, NeedsLogin, NotSupported, type Driver, type LiDriver } from '../src/driver.ts';
 import { createRunner } from '../src/jobs.ts';
 import { startFake, type Fake } from '../dev/fake-server.ts';
 
@@ -47,6 +47,30 @@ const driver: Driver = {
   close: async () => {},
 };
 
+const linkedin: LiDriver = {
+  expectOwner: (_id, who) => void calls.push(`li-owner:${who}`),
+  findPeople: async (_id, q, n) => (calls.push(`find:${q}:${n}`), []),
+  readInbox: async (_id, n) => (calls.push(`li-inbox:${n}`), []),
+  readThread: async (_id, u) => (calls.push(`li-thread:${u}`), [{ from: 'them', text: 'hi' }]),
+  sendDm: async (_id, u, t, f) => {
+    calls.push(`li-dm:${u}:${t}`);
+    if (f) files.push(f);
+    return undefined;
+  },
+  connect: async (_id, u, note) => (calls.push(`connect:${u}:${note}`), '2 personal notes left this month'),
+  withdrawInvite: async (_id, u) => void calls.push(`withdraw:${u}`),
+  readInvites: async () => [],
+  acceptInvite: async (_id, u) => void calls.push(`li-accept:${u}`),
+  post: async (_id, t, f) => (calls.push(`li-post:${t}:${f.length}`), undefined),
+  deletePost: async () => {},
+  comment: async (_id, u, t) => void calls.push(`li-comment:${u}:${t}`),
+  deleteComment: async () => {},
+  setLike: async (_id, _u, on) => (calls.push(`li-like:${on}`), undefined),
+  repost: async () => undefined,
+  stop: async () => void calls.push('li-stop'),
+  close: async () => {},
+};
+
 beforeEach(async () => {
   fake = await startFake();
   calls = [];
@@ -59,6 +83,7 @@ function setup() {
   const logs: string[] = [];
   const runner = createRunner({
     api: createApi(fake.url, fake.token),
+    linkedin,
     driver: { ...driver, ...behaviour },
     baseUrl: fake.url,
     token: fake.token,
@@ -102,6 +127,7 @@ test('read_thread hands pictures to the Worker and reports only their ids', asyn
         return `upload:${saved.push(`${name} ${type} ${bytes.length}`)}`;
       },
     },
+    linkedin,
     driver: {
       ...driver,
       readThread: async () => [
@@ -128,6 +154,7 @@ test('read_thread hands pictures to the Worker and reports only their ids', asyn
 test('send_dm downloads an outside https image without the token, then deletes it', async () => {
   const runner = createRunner({
     api: createApi(fake.url, fake.token),
+    linkedin,
     driver,
     baseUrl: fake.url,
     token: fake.token,
@@ -205,6 +232,7 @@ test('post, reel and story validate their media', async () => {
 test('reel and story round trip with a video from an outside url', async () => {
   const runner = createRunner({
     api: createApi(fake.url, fake.token),
+    linkedin,
     driver,
     baseUrl: fake.url,
     token: fake.token,
@@ -226,6 +254,7 @@ test('media links into a private network are refused, also after a redirect', as
   const asked: string[] = [];
   const runner = createRunner({
     api: createApi(fake.url, fake.token),
+    linkedin,
     driver,
     baseUrl: fake.url,
     token: fake.token,
@@ -249,6 +278,7 @@ test('a job that hangs is stopped and reported, and the account goes on', async 
   const stopped: string[] = [];
   const runner = createRunner({
     api: createApi(fake.url, fake.token),
+    linkedin,
     driver: { ...driver, likePost: () => new Promise(() => {}), stop: async (id) => void stopped.push(id) },
     baseUrl: fake.url,
     token: fake.token,
@@ -268,6 +298,7 @@ test('a job that hangs is stopped and reported, and the account goes on', async 
 test('media over the cap is refused and cleaned up', async () => {
   const runner = createRunner({
     api: createApi(fake.url, fake.token),
+    linkedin,
     driver,
     baseUrl: fake.url,
     token: fake.token,
@@ -362,7 +393,7 @@ test('logs hold the job id, op and outcome only', async () => {
 
 test('a wrong token is reported, and the loop exits on abort', async () => {
   const logs: string[] = [];
-  const runner = createRunner({ api: createApi(fake.url, 'sbd_wrong'), driver, baseUrl: fake.url, token: 'sbd_wrong', waitSeconds: 1, log: (l) => logs.push(l) });
+  const runner = createRunner({ api: createApi(fake.url, 'sbd_wrong'), driver, linkedin, baseUrl: fake.url, token: 'sbd_wrong', waitSeconds: 1, log: (l) => logs.push(l) });
   const ac = new AbortController();
   const done = runner.loop(ac.signal);
   await new Promise((r) => setTimeout(r, 100));
@@ -406,5 +437,24 @@ test('undo and edit ops check their arguments and return the contract shapes', a
     job(id, op, args);
     assert.equal((await fake.waitForResult(id)).ok, false);
   }
+  await stop();
+});
+
+test('li_ jobs run on LinkedIn, never on Instagram, with the profile id as it was given', async () => {
+  const { stop } = setup();
+  const url = 'https://www.linkedin.com/feed/update/urn:li:share:7480736216980582400/';
+  const id = 'ACoAADanaDanaDanaDanaDana';
+  job('jb_l1', 'li_send_dm', { username: id, text: 'hi', media: [{ url: `${fake.url}/agent/media/m1`, kind: 'image' }] }, 'li1');
+  assert.deepEqual(await fake.waitForResult('jb_l1'), { ok: true, result: { sent: true } });
+  assert.equal(existsSync(files[0]), false); // the temp file is gone
+  job('jb_l2', 'li_connect', { username: 'dana', note: 'We met' }, 'li1');
+  assert.deepEqual(await fake.waitForResult('jb_l2'), { ok: true, result: { invited: true, with_note: true, note: '2 personal notes left this month' } });
+  job('jb_l3', 'li_unlike_post', { url }, 'li1');
+  assert.deepEqual(await fake.waitForResult('jb_l3'), { ok: true, result: { unliked: true } });
+  job('jb_l4', 'li_comment', { url: 'https://www.instagram.com/p/abc/', text: 'x' }, 'li1');
+  assert.match(String((await fake.waitForResult('jb_l4')).error), /must be a linkedin/);
+  job('jb_l5', 'li_unknown', {}, 'li1');
+  assert.deepEqual(await fake.waitForResult('jb_l5'), { ok: false, error: 'unknown op' });
+  assert.deepEqual(calls.filter((c) => !c.startsWith('li-owner')), [`li-dm:${id}:hi`, 'connect:dana:We met', 'li-like:false']);
   await stop();
 });

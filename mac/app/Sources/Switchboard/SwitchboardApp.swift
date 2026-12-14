@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { MainWindow.cameBack() }
     }
 
-    // Closing the window leaves the app running: the Mac does the Instagram work.
+    // Closing the window leaves the app running: the Mac does the Instagram and LinkedIn work.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {

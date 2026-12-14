@@ -127,7 +127,7 @@ export async function startFake(port = 0, token = `sbd_${'x'.repeat(43)}`): Prom
       resultWaiters.get(m[1])?.();
       return send(200, { ok: true });
     }
-    m = path.match(/^\/agent\/instagram\/([^/]+)\/status$/);
+    m = path.match(/^\/agent\/accounts\/([^/]+)\/status$/);
     if (req.method === 'POST' && m) {
       const b = await body(req);
       fake.statuses.push({ account_id: m[1], status: b.status });

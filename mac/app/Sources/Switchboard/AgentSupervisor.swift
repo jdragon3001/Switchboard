@@ -146,13 +146,13 @@ final class AgentSupervisor {
         }
     }
 
-    // MARK: Instagram sign-in
+    // MARK: Signing an account in
 
     func isSigningIn(_ accountID: String) -> Bool { loginProcesses[accountID] != nil }
 
-    /// Runs `login <account_id>` in the agent, which opens a visible Chrome on that account's profile.
-    func signIn(accountID: String, username: String?) {
-        let args = ["login", accountID] + (username.map { [$0] } ?? [])
+    /// Runs `login <account_id> <username> <site>` in the agent, which opens a visible Chrome on that account's profile.
+    func signIn(accountID: String, username: String?, site: String) {
+        let args = ["login", accountID, username ?? "", site]
         guard loginProcesses[accountID] == nil, let p = makeProcess(args: args) else { return }
         p.terminationHandler = { [weak self] _ in
             Task { @MainActor in

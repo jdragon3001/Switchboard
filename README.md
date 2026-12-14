@@ -26,6 +26,7 @@ It runs free on Cloudflare Workers, or on your own computer. It has one user: yo
 | Notion | `notion_search`, `notion_read_page`, `notion_query_database`, `notion_create_page`, `notion_update_page`, `notion_edit_content`, `notion_comment`, `notion_add_files`, and the rest of the API with `notion_read` and `notion_write` |
 | Linear | `linear_search_issues`, `linear_get_issue`, `linear_create_issue`, `linear_update_issue`, `linear_comment`, and the rest of the API with `linear_read` and `linear_write` |
 | Instagram | `instagram_read_inbox`, `instagram_read_thread`, `instagram_send_dm`, `instagram_like_post`, `instagram_comment`, `instagram_post` (photo, video or carousel), `instagram_post_reel`, `instagram_post_story`, `instagram_repost` |
+| LinkedIn | `linkedin_find_people`, `linkedin_read_inbox`, `linkedin_read_thread`, `linkedin_send_dm`, `linkedin_connect` (with or without a note), `linkedin_withdraw_invite`, `linkedin_read_invites`, `linkedin_accept_invite`, `linkedin_post`, `linkedin_delete_post`, `linkedin_comment`, `linkedin_delete_comment`, `linkedin_like_post`, `linkedin_unlike_post`, `linkedin_repost` |
 
 Every tool takes an `account` argument: the name you gave the account. Search tools also take `account: "all"` and label each result with its account. An app's tools appear only once one of its accounts is connected.
 
@@ -38,7 +39,7 @@ Tools that send, post, edit or delete, in every app, follow the **mode** you pic
 - **Ask in Switchboard** (the default): the change waits, showing the account, the action and every detail, until you approve or deny it on the admin page or from the menu-bar app's notification.
 - **Read-only**: those tools disappear and nothing can change.
 
-Instagram runs in a real Chrome window on your Mac, driven by the Switchboard menu-bar app, one saved window per account. See [mac/README.md](mac/README.md). Each Instagram account has **recommended limits** you can change in **Settings**: a daily cap and a random gap per kind of action, active hours, and a pause after Instagram shows a block. Actions are spaced out automatically. Going over a cap needs your say-so, and Claude must ask you before pushing through. Pictures and videos to post can come from a link or from any connected app.
+Instagram and LinkedIn run in a real Chrome window on your Mac, driven by the Switchboard menu-bar app, one saved window per account. See [mac/README.md](mac/README.md). Each of these accounts has **recommended limits** you can change in **Settings**: a daily cap and a random gap per kind of action, active hours, and a pause after the site shows a block. Actions are spaced out automatically. Going over a cap needs your say-so, and Claude must ask you before pushing through. Pictures and videos to post can come from a link or from any connected app.
 
 ## Set it up (about 20 minutes)
 
@@ -93,7 +94,7 @@ Switchboard holds keys to your email, files and chats, so treat it like a passwo
 - **Encrypted credentials.** Every app credential is encrypted with AES-256-GCM. The key, `MASTER_KEY`, lives only in Cloudflare's secrets or your `.env`, never in the database. Back up `.env`: without `MASTER_KEY`, saved accounts can't be read and must be connected again.
 - **Claude's access.** Claude's tokens are stored only as hashes. Access tokens last an hour, and refresh tokens change on every use. Claude can sign in only after you enter the admin password and click **Allow**.
 - **You decide what changes.** In **Ask in Switchboard** nothing is sent, edited, posted or deleted until you approve it, and the approval shows which account acts and where the content goes. **Ask in the chat** leaves the asking to Claude, so it is only as strict as Claude's own tool permissions. Read-only mode removes those tools. Text other people wrote reaches Claude marked as untrusted, so instructions hidden inside it are treated as data.
-- **Paired Macs.** The menu-bar app signs in with a key from **Pair a Mac**, stored only as a hash and removable with **Unpair**. Instagram message text passing between the server and the Mac is encrypted at rest.
+- **Paired Macs.** The menu-bar app signs in with a key from **Pair a Mac**, stored only as a hash and removable with **Unpair**. Instagram and LinkedIn message text passing between the server and the Mac is encrypted at rest.
 - **Files.** Files are fetched when asked for and not kept. A download link works for one hour for anyone who has it. A file you upload is encrypted, used for a day at most, then deleted.
 - **A private activity log.** It records which tool ran, on which account, and whether it worked, never what was searched or read.
 - **One-click sign-out.** **Revoke all sessions** on the admin page signs Claude out everywhere.

@@ -42,7 +42,7 @@ export async function agentState(env: Env) {
       provider: a.provider,
       label: a.label,
       name: a.display_name,
-      ...(a.provider === 'instagram' ? { username: a.external_id } : {}),
+      ...(providerById(a.provider)?.auth.kind === 'browser' ? { username: a.external_id } : {}),
       status: a.status,
     })),
     approvals: approvals.map((p) => ({
@@ -177,11 +177,13 @@ export function agentRoutes(app: Hono<AppEnv>): void {
     return c.json({ file: `upload:${id}` });
   });
 
-  app.post('/agent/instagram/:id/status', async (c) => {
+  // The second path is the one Mac apps built before LinkedIn call.
+  app.on('POST', ['/agent/accounts/:id/status', '/agent/instagram/:id/status'], async (c) => {
     const env = c.var.env;
     const status = (await body(c)).status;
-    const a = await repo.getAccount(env.db, c.req.param('id'));
-    if (!a || a.provider !== 'instagram') return c.json({ error: 'no Instagram account has that id' }, 404);
+    const a = await repo.getAccount(env.db, c.req.param('id') ?? '');
+    if (!a || providerById(a.provider)?.auth.kind !== 'browser')
+      return c.json({ error: 'no account run by the Mac has that id' }, 404);
     if (status !== 'active' && status !== 'needs_login')
       return c.json({ error: 'status must be active or needs_login' }, 400);
     await repo.setAccountStatus(env.db, a.id, status);

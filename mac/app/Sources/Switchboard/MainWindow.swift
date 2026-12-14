@@ -63,7 +63,7 @@ struct MainView: View {
             Divider()
             HStack(spacing: 8) {
                 Circle().fill(model.statusColor).frame(width: 8, height: 8)
-                Text(model.signingIn.isEmpty ? model.statusText : "Finish signing in to Instagram in the Chrome window")
+                Text(model.signingIn.isEmpty ? model.statusText : "Finish signing in in the Chrome window")
                     .foregroundStyle(.secondary)
                 Spacer()
                 if let e = model.loginItemError { Text(e).foregroundStyle(.orange) }

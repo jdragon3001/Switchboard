@@ -1,7 +1,8 @@
-// Switchboard Mac agent. `node src/main.ts` runs jobs; `node src/main.ts login <account_id>` signs an account in.
+// Switchboard Mac agent. `node src/main.ts` runs jobs; `node src/main.ts login <account_id> [username] [site]` signs an account in.
 import { createApi } from './api.ts';
-import { createBrowserDriver } from './browser.ts';
+import { createBrowserDriver, INSTAGRAM } from './browser.ts';
 import { createRunner } from './jobs.ts';
+import { createLinkedInDriver, LINKEDIN } from './linkedin.ts';
 import { login } from './login.ts';
 import { pidAlive } from './paths.ts';
 
@@ -12,16 +13,17 @@ if (!url || !token) {
   process.exit(2);
 }
 const api = createApi(url, token);
-const [cmd, arg, who] = process.argv.slice(2);
+const [cmd, arg, who, site = 'instagram'] = process.argv.slice(2);
 
 if (cmd === 'login') {
-  if (!arg) {
-    console.error('usage: main.ts login <account_id> [username]');
+  const at = [INSTAGRAM, LINKEDIN].find((s) => s.id === site);
+  if (!arg || !at) {
+    console.error('usage: main.ts login <account_id> [username] [instagram|linkedin]');
     process.exit(2);
   }
   try {
     // `login <account_id> [username]`: with a username, signing in as anyone else is rejected.
-    const problem = await login(arg, api, who);
+    const problem = await login(at, arg, api, who);
     if (problem) process.exit(3);
   } catch (e) {
     console.error(`login failed: ${(e instanceof Error ? e.message : 'error').split('\n')[0]}`);
@@ -29,7 +31,8 @@ if (cmd === 'login') {
   }
 } else {
   const driver = createBrowserDriver();
-  const runner = createRunner({ api, driver, baseUrl: url, token });
+  const linkedin = createLinkedInDriver();
+  const runner = createRunner({ api, driver, linkedin, baseUrl: url, token });
   const stop = new AbortController();
   const shutdown = () => stop.abort();
   process.on('SIGTERM', shutdown);
@@ -43,5 +46,5 @@ if (cmd === 'login') {
   }
   console.error('agent running');
   await runner.loop(stop.signal);
-  await driver.close();
+  await Promise.all([driver.close(), linkedin.close()]);
 }

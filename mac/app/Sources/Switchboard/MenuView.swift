@@ -9,7 +9,7 @@ struct MenuView: View {
             if model.isPaired {
                 modePicker
                 if !model.approvals.isEmpty { approvals }
-                if !model.instagramAccounts.isEmpty { instagram }
+                if !model.browserAccounts.isEmpty { browserAccounts }
             }
             Divider()
             footer
@@ -65,13 +65,13 @@ struct MenuView: View {
         }
     }
 
-    private var instagram: some View {
+    private var browserAccounts: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Instagram").font(.caption).foregroundStyle(.secondary)
-            ForEach(model.instagramAccounts) { a in
+            Text("Run by this Mac").font(.caption).foregroundStyle(.secondary)
+            ForEach(model.browserAccounts) { a in
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(a.label ?? a.name ?? a.id)
+                        Text("\(a.app ?? "") · \(a.label ?? a.name ?? a.id)")
                         Text(accountLine(a)).font(.caption).foregroundStyle(statusIsGood(a) ? Color.secondary : Color.orange)
                     }
                     Spacer()
@@ -176,9 +176,9 @@ extension AppModel {
         case .connected:
             switch agentStatus {
             case .running, .stopped: return "Connected"
-            case .restarting: return "Connected; Instagram helper restarting"
-            case .nodeMissing: return "Connected; Node.js not found, Instagram is off"
-            case .agentMissing: return "Connected; Instagram helper missing from the app"
+            case .restarting: return "Connected; browser helper restarting"
+            case .nodeMissing: return "Connected; Node.js not found, Instagram and LinkedIn are off"
+            case .agentMissing: return "Connected; browser helper missing from the app"
             }
         }
     }

@@ -4,6 +4,7 @@ import { sha256 } from '../src/crypto.ts';
 import * as repo from '../src/db.ts';
 import { callTool, listTools } from '../src/mcp.ts';
 import { GOOGLE_API_SCOPES } from '../src/providers/google/index.ts';
+import { LINKEDIN_LIMITS, limitsFor } from '../src/providers/limits.ts';
 import { csrfFrom, form, json, login, setup } from './helpers.ts';
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
@@ -185,10 +186,44 @@ test('the admin settings page sets the mode, pairs a Mac once, and adds Instagra
   assert.ok(token);
   const res = await ctx.request('/agent/state', { headers: { Authorization: `Bearer ${token}` } });
   assert.equal(res.status, 200);
-  await post('/admin/instagram', { label: 'Binary Heart main', username: '@BinaryHeart' });
+  await post('/admin/browser/instagram', { label: 'Binary Heart main', username: '@BinaryHeart' });
   const [ig] = await repo.listAccounts(ctx.env.db, 'instagram');
   assert.equal(ig?.external_id, 'binaryheart');
   assert.equal(ig?.status, 'needs_login');
+  await post('/admin/browser/linkedin', { label: 'Me', username: 'ACoAABcDeFgHiJkLmNoPqRsTuVwXyZ' });
+  assert.equal((await repo.listAccounts(ctx.env.db, 'linkedin')).length, 0);
+  await post('/admin/browser/linkedin', { label: 'Me', username: 'https://www.linkedin.com/in/Jane-Doe/' });
+  const [li] = await repo.listAccounts(ctx.env.db, 'linkedin');
+  assert.equal(li?.external_id, 'jane-doe');
+  const auth = { Authorization: `Bearer ${token}` };
+  const state = await (await ctx.request('/agent/state', { headers: auth })).json();
+  assert.equal(
+    (state as { accounts: { provider: string; username: string }[] }).accounts.find(
+      (a) => a.provider === 'linkedin',
+    )?.username,
+    'jane-doe',
+  );
+  await ctx.request(`/agent/accounts/${li?.id}/status`, {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: '{"status":"active"}',
+  });
+  assert.equal((await repo.listAccounts(ctx.env.db, 'linkedin'))[0]?.status, 'active');
+  // Each app's limits are saved with its own actions.
+  await post(`/admin/limits/${li?.id}`, {
+    ...Object.fromEntries(
+      Object.keys(LINKEDIN_LIMITS.actions).flatMap((op) => [
+        [`${op}.perDay`, '7'],
+        [`${op}.gapMin`, '1'],
+        [`${op}.gapMax`, '2'],
+      ]),
+    ),
+    'hours.start': '9',
+    'hours.end': '17',
+    pauseHours: '24',
+  });
+  const saved = await limitsFor(ctx.env, li?.id ?? '', LINKEDIN_LIMITS);
+  assert.deepEqual(saved.actions.li_connect, { perDay: 7, gapMin: 1, gapMax: 2 });
 });
 
 test('read-only mode hides and refuses drafts too', async () => {

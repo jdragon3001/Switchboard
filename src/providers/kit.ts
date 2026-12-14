@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import type { Env } from '../config.ts';
 import * as repo from '../db.ts';
+import type { Limits } from './limits.ts';
 
 export type ErrorCode =
   | 'account_not_found'
@@ -159,6 +160,12 @@ export interface ApiKeySpec {
 /** Signed in through a browser on the owner's Mac, which runs this app's tools as jobs. */
 export interface BrowserSpec {
   kind: 'browser';
+  /** Checks what the owner types for the account, such as a username, and cleans it up. */
+  username: z.ZodType<string, string>;
+  example: string;
+  /** The username as the owner reads it. */
+  show(username: string): string;
+  limits: Limits;
 }
 
 export interface Provider {
