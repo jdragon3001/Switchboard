@@ -6,6 +6,8 @@ export interface Thread {
   /** Left out for group chats, and when two people with the same display name cannot be told apart. */
   username?: string;
   preview: string;
+  /** When the last message came, as the site writes it. LinkedIn only. */
+  when?: string;
   unread: boolean;
 }
 export interface Message {
@@ -56,7 +58,44 @@ export interface Driver {
   close(): Promise<void>;
 }
 
-// Instagram showed a challenge or block page.
+export interface Person {
+  name: string;
+  username: string;
+  /** 1st means connected. */
+  degree: string;
+  headline: string;
+  place: string;
+}
+export interface Invite {
+  name: string;
+  username: string;
+  /** Everything the row says: who they are and, when there is one, their note. */
+  about: string;
+}
+
+/** LinkedIn. `username` is the end of a profile link, or the id LinkedIn gives a person. */
+export interface LiDriver {
+  expectOwner(accountId: string, username: string): void;
+  findPeople(accountId: string, query: string, limit: number): Promise<Person[]>;
+  readInbox(accountId: string, limit: number): Promise<Thread[]>;
+  readThread(accountId: string, username: string, limit: number): Promise<Message[]>;
+  sendDm(accountId: string, username: string, text: string | undefined, filePath?: string): Promise<string | undefined>;
+  // Returns a note such as how many personal notes are left this month.
+  connect(accountId: string, username: string, note?: string): Promise<string | undefined>;
+  withdrawInvite(accountId: string, username: string): Promise<void>;
+  readInvites(accountId: string, limit: number): Promise<Invite[]>;
+  acceptInvite(accountId: string, username: string): Promise<void>;
+  post(accountId: string, text: string | undefined, files: string[]): Promise<string | undefined>;
+  deletePost(accountId: string, url: string): Promise<void>;
+  comment(accountId: string, url: string, text: string): Promise<void>;
+  deleteComment(accountId: string, url: string, text: string): Promise<void>;
+  setLike(accountId: string, url: string, on: boolean): Promise<string | undefined>;
+  repost(accountId: string, url: string, text?: string): Promise<string | undefined>;
+  stop(accountId: string): Promise<void>;
+  close(): Promise<void>;
+}
+
+// The site showed a challenge or block page.
 export class Blocked extends Error {}
 // The saved session is gone.
 export class NeedsLogin extends Error {}

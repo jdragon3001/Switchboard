@@ -9,8 +9,18 @@ export function b64url(bytes: Uint8Array): string {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+// Node has the native encoder and decoder only from version 25. They are far faster on megabytes, so they go first.
+export function toB64(bytes: Uint8Array): string {
+  if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** Reads standard and URL-safe base64, with or without padding. */
 export function fromB64(s: string): Uint8Array<ArrayBuffer> {
-  const std = s.replace(/-/g, '+').replace(/_/g, '/');
+  const std = s.replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  if (typeof Uint8Array.fromBase64 === 'function') return new Uint8Array(Uint8Array.fromBase64(std));
   const bin = atob(std + '='.repeat((4 - (std.length % 4)) % 4));
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
@@ -90,7 +100,7 @@ export async function decrypt(keys: Keys, ciphertext: string, iv: string, aad: s
   return dec.decode(pt);
 }
 
-/** The same for a file's bytes. Standard base64, because the native encoder is far faster on megabytes. */
+/** The same for a file's bytes. Standard base64, which the native encoder writes fastest. */
 export async function encryptBytes(
   keys: Keys,
   bytes: Uint8Array<ArrayBuffer>,
@@ -102,7 +112,7 @@ export async function encryptBytes(
     keys.aes,
     bytes,
   );
-  return { ciphertext: new Uint8Array(ct).toBase64(), iv: b64url(iv) };
+  return { ciphertext: toB64(new Uint8Array(ct)), iv: b64url(iv) };
 }
 
 export async function decryptBytes(
@@ -114,7 +124,7 @@ export async function decryptBytes(
   const pt = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: fromB64(iv), additionalData: enc.encode(aad) },
     keys.aes,
-    new Uint8Array(Uint8Array.fromBase64(ciphertext)),
+    fromB64(ciphertext),
   );
   return new Uint8Array(pt);
 }

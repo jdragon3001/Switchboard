@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fromB64 } from '../../crypto.ts';
 import { fileLines, fileType, type LoadedFile, loadFiles } from '../../files.ts';
 import {
   b64Lines,
@@ -107,7 +108,7 @@ export async function openAttachment(ctx: CallCtx, id: string): Promise<StoredFi
             `${base}/attachments/${encodeURIComponent(p.body?.attachmentId ?? '')}`,
           )
         ).data;
-      return new Response(new Uint8Array(Uint8Array.fromBase64(data, { alphabet: 'base64url' })));
+      return new Response(fromB64(data));
     },
   };
 }

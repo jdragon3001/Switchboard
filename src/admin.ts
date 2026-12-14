@@ -9,9 +9,8 @@ import * as repo from './db.ts';
 import { guideFor, placeFor } from './guides.ts';
 import { adminNav, guidePage, infoPage, layout, loginPage, messagePage } from './pages.ts';
 import { PROVIDERS, providerById } from './providers/index.ts';
-import { instagramHandle } from './providers/instagram.ts';
 import { CallCtx, missingScopes, type OAuthSpec, type Provider, ToolError } from './providers/kit.ts';
-import { ACTION_NAMES, INSTAGRAM_LIMITS, type Limits, limitsFor, saveLimits } from './providers/limits.ts';
+import { ACTION_NAMES, type Limits, limitsFor, saveLimits } from './providers/limits.ts';
 import {
   checkCsrf,
   checkPassword,
@@ -53,7 +52,7 @@ const MODE_TEXT: Record<repo.Mode, [string, string]> = {
   ],
   read_only: [
     'Read-only',
-    'Claude can search and read, and changes nothing. Opening an Instagram chat still shows the other person "Seen".',
+    'Claude can search and read, and changes nothing. Opening an Instagram or LinkedIn chat still shows the other person "Seen".',
   ],
 };
 
@@ -310,7 +309,7 @@ ${rows.map(
       status === 'expired'
         ? 'That change already expired or was decided.'
         : approve
-          ? 'Approved. Claude sees the result. Instagram actions run on your Mac, so they can take a few minutes.'
+          ? 'Approved. Claude sees the result. Instagram and LinkedIn actions run on your Mac, so they can take a few minutes.'
           : 'Denied. Nothing was changed.';
     return done(c, msg, status === 'expired' ? 'bad' : 'ok', page);
   });
@@ -320,7 +319,8 @@ ${rows.map(
     if (g instanceof Response) return g;
     const env = c.var.env;
     const a = await repo.getAccount(env.db, c.req.param('id'));
-    if (!a || a.provider !== 'instagram')
+    const auth = a && providerById(a.provider)?.auth;
+    if (!a || auth?.kind !== 'browser')
       return done(c, 'That account no longer exists.', 'bad', '/admin/settings');
     if (g.form.reset) {
       await saveLimits(env, a.id, null);
@@ -331,7 +331,7 @@ ${rows.map(
       return Number.isFinite(v) && v >= min && v <= max ? Math.round(v) : undefined;
     };
     const actions: Limits['actions'] = {};
-    for (const op of Object.keys(INSTAGRAM_LIMITS.actions)) {
+    for (const op of Object.keys(auth.limits.actions)) {
       const perDay = n(`${op}.perDay`, 0, 1000);
       const gapMin = n(`${op}.gapMin`, 0, 1440);
       const gapMax = n(`${op}.gapMax`, 0, 1440);
@@ -375,30 +375,34 @@ ${rows.map(
     return done(c, 'That Mac was unpaired. It can no longer reach Switchboard.', 'ok', '/admin/settings');
   });
 
-  app.post('/admin/instagram', async (c) => {
+  app.post('/admin/browser/:provider', async (c) => {
     const g = await guard(c, true);
     if (g instanceof Response) return g;
     const env = c.var.env;
+    const p = providerById(c.req.param('provider'));
+    if (p?.auth.kind !== 'browser') return done(c, 'Unknown app.', 'bad');
     const label = cleanLabel(g.form.label);
-    const user = instagramHandle.safeParse(g.form.username);
+    const user = p.auth.username.safeParse(String(g.form.username ?? ''));
     if (!label) return done(c, LABEL_HELP, 'bad');
-    if (!user.success) return done(c, 'Type the Instagram username, such as binaryheart.', 'bad');
-    if (await repo.findAccount(env.db, 'instagram', label))
-      return done(c, `Another Instagram account is already named "${label}".`, 'bad');
-    if (await repo.findAccountByExternalId(env.db, 'instagram', user.data))
-      return done(c, `@${user.data} is already added.`, 'bad');
+    if (!user.success)
+      return done(c, `Type the ${p.displayName} username, such as ${p.auth.example}.`, 'bad');
+    const shown = p.auth.show(user.data);
+    if (await repo.findAccount(env.db, p.id, label))
+      return done(c, `Another ${p.displayName} account is already named "${label}".`, 'bad');
+    if (await repo.findAccountByExternalId(env.db, p.id, user.data))
+      return done(c, `${shown} is already added.`, 'bad');
     await repo.saveAccountRow(env.db, {
       id: randomToken(12),
-      provider: 'instagram',
+      provider: p.id,
       label,
       external_id: user.data,
-      display_name: `@${user.data}`,
+      display_name: shown,
       status: 'needs_login',
       scopes: '',
     });
     return done(
       c,
-      `Added Instagram "${label}" (@${user.data}). Now click Sign in next to it (this needs the Switchboard app on your Mac).`,
+      `Added ${p.displayName} "${label}" (${shown}). Now click Sign in next to it (this needs the Switchboard app on your Mac).`,
     );
   });
 
@@ -517,6 +521,7 @@ async function store(
 
 const LOGO: Record<string, [string, string]> = {
   instagram: ['I', '#d62976'],
+  linkedin: ['in', '#0a66c2'],
   google: ['G', '#4285f4'],
   slack: ['S', '#4a154b'],
   notion: ['N', '#37352f'],
@@ -581,8 +586,8 @@ async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
 </div>`;
     const add =
       p.auth.kind === 'browser'
-        ? html`<form method="post" action="/admin/instagram">${csrfField}${labelInput}
-      <input type="text" name="username" placeholder="Username" required maxlength="31" autocomplete="off" aria-label="Instagram username">
+        ? html`<form method="post" action="/admin/browser/${p.id}">${csrfField}${labelInput}
+      <input type="text" name="username" placeholder="Username" required maxlength="200" autocomplete="off" aria-label="${p.displayName} username">
       <button class="primary" type="submit">Add</button></form>`
         : p.auth.kind === 'api_key'
           ? html`<form method="post" action="/admin/apikey/${p.id}">${csrfField}${labelInput}
@@ -630,9 +635,16 @@ async function settingsPage(
     repo.getMode(env.db),
     waitingFor(env, csrf, '/admin/settings'),
     repo.listDevices(env.db),
-    repo.listAccounts(env.db, 'instagram'),
+    repo.listAccounts(env.db),
   ]);
-  const limits = await Promise.all(accounts.map(async (a) => ({ a, l: await limitsFor(env, a.id) })));
+  const limits = await Promise.all(
+    accounts.flatMap((a) => {
+      const p = providerById(a.provider);
+      const auth = p?.auth;
+      if (!p || auth?.kind !== 'browser') return [];
+      return [limitsFor(env, a.id, auth.limits).then((l) => ({ a, l, app: p.displayName }))];
+    }),
+  );
   const num = (name: string, value: number, label: string) =>
     html`<input type="number" name="${name}" value="${value}" min="0" aria-label="${label}" class="num-in">`;
   const csrfField = html`<input type="hidden" name="csrf" value="${csrf}">`;
@@ -655,14 +667,15 @@ ${waiting}<div class="page-head"><h1>Settings</h1><p>The same settings as the Sw
 ${
   limits.length
     ? html`<section class="group">
-  <div class="group-head"><h2>Instagram limits</h2></div>
-  <p class="muted">Recommended limits, not walls. Actions are spaced out automatically; Claude asks before going over a cap, and you can push through at the risk of Instagram limiting the account.</p>
+  <div class="group-head"><h2>Instagram and LinkedIn limits</h2></div>
+  <p class="muted">Recommended limits, not walls. Actions are spaced out automatically; Claude asks before going over a cap, and you can push through at the risk of the site limiting the account.</p>
   <div class="panel list">
     ${limits.map(
       ({
         a,
         l,
-      }) => html`<details class="limits"><summary class="row"><span class="name">${a.label}</span><span class="sub">${a.display_name}</span></summary>
+        app,
+      }) => html`<details class="limits"><summary class="row"><span class="name">${a.label}</span><span class="sub">${app} · ${a.display_name}</span></summary>
       <form method="post" action="/admin/limits/${a.id}">${csrfField}
         <table><tr><th>Action</th><th>Per day</th><th>Gap, min</th><th>Gap, max (minutes)</th></tr>
         ${Object.entries(l.actions).map(

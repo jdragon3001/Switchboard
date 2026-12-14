@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { b64url, decrypt, deriveKeys, encrypt } from '../src/crypto.ts';
+import { b64url, decrypt, deriveKeys, encrypt, fromB64, toB64 } from '../src/crypto.ts';
 import { form, PASSWORD, setup } from './helpers.ts';
 
 const key = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
+
+test('base64 is right at every size, on every Node version', () => {
+  for (const size of [0, 1, 2, 3, 0x8000, 0x8001, 100_000]) {
+    const bytes = Uint8Array.from({ length: size }, (_, i) => (i * 7) % 256);
+    assert.equal(toB64(bytes), Buffer.from(bytes).toString('base64'));
+    assert.deepEqual(fromB64(toB64(bytes)), bytes);
+    assert.deepEqual(fromB64(b64url(bytes)), bytes);
+  }
+});
 
 test('encryption round-trips', async () => {
   const keys = await deriveKeys(key());

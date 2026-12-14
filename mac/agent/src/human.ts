@@ -8,10 +8,17 @@ export const timing = { scale: 1 };
 export const pause = (min: number, max: number) =>
   new Promise((r) => setTimeout(r, timing.scale * (min + Math.random() * (max - min))));
 
+// Playwright's own delay is one fixed number that only holds each key down, so every key gets its own hold and gap here.
 export async function typeLikeAPerson(p: Page, text: string, delay: [number, number] = [35, 105]) {
   const lines = text.split('\n');
   for (const [i, line] of lines.entries()) {
-    if (line) await p.keyboard.type(line, { delay: timing.scale * (delay[0] + Math.random() * (delay[1] - delay[0])) });
+    for (const key of line) {
+      const ms = delay[0] + Math.random() * (delay[1] - delay[0]);
+      const hold = ms * (0.3 + Math.random() * 0.4);
+      await p.keyboard.type(key, { delay: timing.scale * hold });
+      await pause(ms - hold, ms - hold);
+      if (key === ' ') await pause(20, 180);
+    }
     if (i < lines.length - 1) await p.keyboard.press('Shift+Enter');
   }
 }

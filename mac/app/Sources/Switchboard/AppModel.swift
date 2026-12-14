@@ -35,13 +35,14 @@ final class AppModel {
     @ObservationIgnored private var notified: Set<String> = []
 
     var isPaired: Bool { client != nil }
-    var instagramAccounts: [Account] { accounts.filter { $0.provider == "instagram" } }
+    /// The accounts this Mac runs in Chrome.
+    var browserAccounts: [Account] { accounts.filter { ["instagram", "linkedin"].contains($0.provider ?? "") } }
 
     init() {
         supervisor.onChange = { [weak self] in
             guard let self else { return }
             self.agentStatus = self.supervisor.status
-            self.signingIn = Set(self.instagramAccounts.map(\.id).filter { self.supervisor.isSigningIn($0) })
+            self.signingIn = Set(self.browserAccounts.map(\.id).filter { self.supervisor.isSigningIn($0) })
         }
         supervisor.onLoginFinished = { [weak self] _ in Task { await self?.refresh() } }
         refreshLoginItem()
@@ -166,7 +167,7 @@ final class AppModel {
     }
 
     func signIn(_ account: Account) {
-        supervisor.signIn(accountID: account.id, username: account.username)
+        supervisor.signIn(accountID: account.id, username: account.username, site: account.provider ?? "instagram")
     }
 
     /// switchboard://signin/<account id>. Any web page could open such a link, so it only ever opens the sign-in
@@ -175,8 +176,8 @@ final class AppModel {
         guard url.scheme == "switchboard", url.host == "signin" else { return }
         let id = url.lastPathComponent
         Task {
-            if !instagramAccounts.contains(where: { $0.id == id }) { await refresh() }
-            if let a = instagramAccounts.first(where: { $0.id == id }) { signIn(a) }
+            if !browserAccounts.contains(where: { $0.id == id }) { await refresh() }
+            if let a = browserAccounts.first(where: { $0.id == id }) { signIn(a) }
         }
     }
 

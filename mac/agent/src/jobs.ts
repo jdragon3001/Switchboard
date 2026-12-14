@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Unauthorized, type Api, type Job, type JobOutcome } from './api.ts';
-import { Blocked, NeedsLogin, NotSupported, type Driver, type Folder, type Message } from './driver.ts';
+import { Blocked, NeedsLogin, NotSupported, type Driver, type Folder, type LiDriver, type Message } from './driver.ts';
 
 // The Worker calls a job lost after 40 minutes; deleting many stories is the slowest one.
 const JOB_TIMEOUT_MS = 20 * 60_000;
@@ -20,6 +20,8 @@ const JOB_TIMEOUT_MS = 20 * 60_000;
 export interface RunnerOptions {
   api: Api;
   driver: Driver;
+  /** Runs the jobs whose op starts with li_. */
+  linkedin: LiDriver;
   // The Worker's base URL and device token: media under <baseUrl>/agent/media/ is fetched with the token.
   baseUrl: string;
   token: string;
@@ -82,6 +84,20 @@ function postUrl(v: unknown, op: string): string {
   }
   return url;
 }
+
+function linkedInPost(v: unknown, op: string): string {
+  const url = asString(v);
+  if (!url || !/^https:\/\/www\.linkedin\.com\/feed\/update\/urn:li:(activity|share|ugcPost):\d+\/$/.test(url)) {
+    throw new BadArgs(`${op}: url must be a linkedin.com/feed/update/ link`);
+  }
+  return url;
+}
+
+const required = (v: unknown, op: string, what: string): string => {
+  const s = asString(v);
+  if (!s) throw new BadArgs(`${op}: ${what} is required`);
+  return s;
+};
 
 export function createRunner(o: RunnerOptions) {
   const fetchImpl = o.fetch ?? fetch;
@@ -162,13 +178,13 @@ export function createRunner(o: RunnerOptions) {
   }
 
   // Pictures go to the Worker, which shows them to Claude; the result holds only their file ids.
-  async function withFiles(messages: Message[]) {
+  async function withFiles(messages: Message[], site = 'instagram') {
     let n = 0;
     const out = [];
     for (const { media, ...m } of messages) {
       const items = [];
       for (const { data, ...item } of media ?? []) {
-        const name = `instagram-${++n}.${(data?.type.split('/')[1] ?? '').replace('jpeg', 'jpg')}`;
+        const name = `${site}-${++n}.${(data?.type.split('/')[1] ?? '').replace('jpeg', 'jpg')}`;
         const file = data && (await o.api.saveFile(name, data.type, data.bytes).catch(() => undefined));
         items.push(file ? { ...item, file } : item);
       }
@@ -177,11 +193,79 @@ export function createRunner(o: RunnerOptions) {
     return out;
   }
 
+  const isLinkedIn = (job: Job) => job.op.startsWith('li_');
+
+  async function linkedIn(job: Job): Promise<Record<string, unknown> | undefined> {
+    const li = o.linkedin;
+    const id = job.account_id;
+    const args = job.args ?? {};
+    const op = job.op.slice(3);
+    const username = () => required(args.username, op, 'username');
+    const url = () => linkedInPost(args.url, op);
+    const noted = (result: Record<string, unknown>, note: string | undefined) => (note ? { ...result, note } : result);
+    const posted = (done: string, link: string | undefined) => (link ? { [done]: true, url: link } : { [done]: true });
+    li.expectOwner(id, job.username ?? '');
+    switch (op) {
+      case 'find_people':
+        return { people: await li.findPeople(id, required(args.query, op, 'query'), asLimit(args.limit, 10)) };
+      case 'read_inbox':
+        return { threads: await li.readInbox(id, asLimit(args.limit, 20)) };
+      case 'read_thread':
+        return { messages: await withFiles(await li.readThread(id, username(), asLimit(args.limit, 30)), 'linkedin') };
+      case 'send_dm': {
+        const text = asString(args.text);
+        const media = args.media === undefined ? [] : mediaList(args.media, 1, op);
+        if (!text && !media.length) throw new BadArgs('send_dm: text or media is required');
+        const to = username();
+        return noted({ sent: true }, media.length ? await withMedia(media, (p) => li.sendDm(id, to, text, p[0])) : await li.sendDm(id, to, text));
+      }
+      case 'connect': {
+        const note = asString(args.note);
+        return noted({ invited: true, with_note: !!note }, await li.connect(id, username(), note));
+      }
+      case 'withdraw_invite':
+        await li.withdrawInvite(id, username());
+        return { withdrawn: true };
+      case 'read_invites':
+        return { invites: await li.readInvites(id, asLimit(args.limit, 20)) };
+      case 'accept_invite':
+        await li.acceptInvite(id, username());
+        return { accepted: true };
+      case 'post': {
+        const text = asString(args.text);
+        const media = args.media === undefined ? [] : mediaList(args.media, 9, op);
+        if (!text && !media.length) throw new BadArgs('post: text or media is required');
+        return posted('posted', media.length ? await withMedia(media, (p) => li.post(id, text, p)) : await li.post(id, text, []));
+      }
+      case 'delete_post':
+        await li.deletePost(id, url());
+        return { deleted: true };
+      case 'comment':
+        await li.comment(id, url(), required(args.text, op, 'text'));
+        return { commented: true };
+      case 'delete_comment':
+        await li.deleteComment(id, url(), required(args.text, op, 'text'));
+        return { deleted: true };
+      case 'like_post':
+        return noted({ liked: true }, await li.setLike(id, url(), true));
+      case 'unlike_post':
+        return noted({ unliked: true }, await li.setLike(id, url(), false));
+      case 'repost':
+        return posted('reposted', await li.repost(id, url(), asString(args.text)));
+      default:
+        return undefined;
+    }
+  }
+
   async function execute(job: Job): Promise<JobOutcome> {
     const id = job.account_id;
     const args = job.args ?? {};
     const owner = handle(job.username ?? '');
     try {
+      if (isLinkedIn(job)) {
+        const result = await linkedIn(job);
+        return result ? { ok: true, result } : { ok: false, error: 'unknown op' };
+      }
       o.driver.expectOwner(id, owner);
       switch (job.op) {
         case 'read_inbox':
@@ -291,11 +375,11 @@ export function createRunner(o: RunnerOptions) {
     } catch (e) {
       if (e instanceof BadArgs) return { ok: false, error: shortMessage(e) };
       if (e instanceof Blocked) {
-        return { ok: false, code: 'blocked', error: `Instagram showed a block (${shortMessage(e)})` };
+        return { ok: false, code: 'blocked', error: `${isLinkedIn(job) ? 'LinkedIn' : 'Instagram'} showed a block (${shortMessage(e)})` };
       }
       if (e instanceof NotSupported) return { ok: false, code: 'not_supported', error: shortMessage(e) };
       if (e instanceof NeedsLogin) {
-        await o.api.postStatus(id, 'needs_login').catch(() => {});
+        await o.api.postStatus(id, 'needs_login').catch((err) => log(`status not delivered: ${shortMessage(err)}`));
         return { ok: false, code: 'needs_login', error: `needs sign-in: ${shortMessage(e)}` };
       }
       return { ok: false, error: shortMessage(e) };
@@ -307,7 +391,7 @@ export function createRunner(o: RunnerOptions) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<JobOutcome>((r) => {
       timer = setTimeout(async () => {
-        await o.driver.stop(job.account_id).catch(() => {});
+        await (isLinkedIn(job) ? o.linkedin : o.driver).stop(job.account_id).catch((e) => log(`job ${job.id} browser not stopped: ${shortMessage(e)}`));
         r({ ok: false, error: `${job.op}: took too long and was stopped; it may or may not have gone through, so it was not retried` });
       }, o.jobTimeoutMs ?? JOB_TIMEOUT_MS);
     });
@@ -339,7 +423,7 @@ export function createRunner(o: RunnerOptions) {
       log(`job ${job.id} ${job.op} ${outcome.ok ? 'ok' : `failed${outcome.code ? ` (${outcome.code})` : ''}`}`);
       await postWithRetry(job.id, outcome).catch((e) => log(`job ${job.id} result not delivered: ${shortMessage(e)}`));
     });
-    const tail = run.catch(() => {});
+    const tail = run.catch(() => { /* the loop logs it; this only lets the next job start */ });
     chains.set(job.account_id, tail);
     void tail.then(() => {
       if (chains.get(job.account_id) === tail) chains.delete(job.account_id);
@@ -354,7 +438,7 @@ export function createRunner(o: RunnerOptions) {
         const job = await o.api.nextJob(o.waitSeconds ?? 25, signal);
         backoff = 1000;
         if (job) {
-          const p = handleJob(job).catch(() => {});
+          const p = handleJob(job).catch((e) => log(`job ${job.id} broke off: ${shortMessage(e)}`));
           inflight.add(p);
           void p.then(() => inflight.delete(p));
         }

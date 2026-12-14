@@ -3,7 +3,8 @@ export interface Job {
   id: string;
   account_id: string;
   username: string;
-  op: 'read_inbox' | 'read_thread' | 'send_dm' | 'like_post' | 'comment' | 'post' | 'reel' | 'story' | 'repost' | 'unlike_post' | 'undo_repost' | 'delete_comment' | 'delete_post' | 'edit_caption' | 'delete_story' | 'unsend_dm' | 'accept_request' | 'delete_request';
+  /** One of the ops in CONTRACT.md. Those for LinkedIn start with li_. */
+  op: string;
   args: Record<string, unknown>;
 }
 
@@ -62,7 +63,7 @@ export function createApi(baseUrl: string, token: string, fetchImpl: typeof fetc
       return String((r as { file: unknown }).file);
     },
     async postStatus(accountId, status) {
-      await call(`/agent/instagram/${encodeURIComponent(accountId)}/status`, {
+      await call(`/agent/accounts/${encodeURIComponent(accountId)}/status`, {
         method: 'POST',
         body: JSON.stringify({ status }),
         timeoutMs: 15_000,

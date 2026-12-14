@@ -1,4 +1,5 @@
 // Turns provider content into compact plain text for Claude.
+import { toB64 } from './crypto.ts';
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
@@ -56,7 +57,7 @@ export function b64Utf8(text: string): string {
 }
 
 /** Puts file content in a MIME body: base64 in lines of 76. */
-export const b64Lines = (bytes: Uint8Array) => bytes.toBase64().replace(/.{76}/g, '$&\r\n');
+export const b64Lines = (bytes: Uint8Array) => toB64(bytes).replace(/.{76}/g, '$&\r\n');
 
 /** A file name for a Content-Disposition header. */
 export const headerName = (name: string) =>

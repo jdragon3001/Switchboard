@@ -6,7 +6,6 @@ import { randomToken } from './crypto.ts';
 import * as repo from './db.ts';
 import { uploadLink, viewFile } from './files.ts';
 import { PROVIDERS } from './providers/index.ts';
-import { awaitJob } from './providers/instagram.ts';
 import {
   type Block,
   CallCtx,
@@ -17,6 +16,7 @@ import {
   type ToolDef,
   ToolError,
 } from './providers/kit.ts';
+import { awaitJob } from './providers/mac.ts';
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const SERVER_INFO = { name: 'switchboard', title: 'Switchboard', version: '0.1.0' };

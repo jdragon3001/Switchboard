@@ -216,6 +216,37 @@ Instagram has no official way to read or send a personal account's messages, so 
 - The account shows **Needs sign-in**: Instagram signed the browser out. Click **Sign in** in the menu-bar app and sign in again.
 - Claude says the Mac could not do it because Instagram showed a check: Instagram asked to confirm it is you. Open the account in the menu-bar app, finish the check, and wait a day before sending more.
 
+## LinkedIn
+
+LinkedIn's official API cannot message or invite anyone, so Switchboard signs in the way you do: in a real Chrome window on your Mac, one saved window per account. The Switchboard menu-bar app runs it. LinkedIn's rules forbid automation, and it enforces them more strictly than Instagram, so an account can be limited or banned; Switchboard paces every action to lower that risk.
+
+### Set up the Mac once
+
+1. If the Mac already runs Instagram here, skip to the next part.
+2. Install Google Chrome, if it is not installed.
+3. Build and open the Switchboard menu-bar app. The steps are in `mac/README.md`.
+4. On Switchboard's admin page, open **Settings**, click **Pair a Mac**, and copy the key it shows. It is shown once.
+5. In the menu-bar app, paste `https://<host>` and the key, then click **Connect**.
+
+### Add each LinkedIn account
+
+1. Open your own LinkedIn profile and copy the end of its address: in `linkedin.com/in/jane-doe-12345` it is `jane-doe-12345`.
+2. On Switchboard's Accounts page, in the LinkedIn card, type a name such as `Main`, paste that part, then click **Add**.
+3. In the menu-bar app, click **Sign in** next to the account. A Chrome window opens on LinkedIn: sign in as that account, including any code LinkedIn asks for. The window closes by itself.
+4. The account turns **Active**. Claude can now use it.
+
+- Claude can find people, read the inbox and chats, send messages, invite people to connect with or without a note, withdraw and accept invitations, post text, pictures or a video, comment, like and repost. Every action follows the mode you set in **Settings**.
+- A free LinkedIn account can add a note to only a few invitations a month. Claude tells you when none are left.
+- Claude never spends InMail credits: a message goes only to a connection or someone already in your inbox.
+- Set LinkedIn to English in that window: Switchboard finds the buttons by their English names.
+- Each account has recommended limits in **Settings**: how many of each action a day, a random gap between them, active hours, and a pause after LinkedIn shows a block. Going over a cap needs your say-so.
+- The Mac must be awake with the menu-bar app running.
+
+### If something goes wrong
+
+- The account shows **Needs sign-in**: LinkedIn signed the browser out, or someone else is signed in there. Click **Sign in** in the menu-bar app and sign in again.
+- Claude says LinkedIn showed a block: LinkedIn asked to confirm it is you, or the weekly invitation limit is reached. Click **Sign in** in the menu-bar app and finish any check, then leave the account alone for a few days.
+
 ## Add Switchboard to Claude
 
 1. In claude.ai, open **Customize** → **Connectors**, click **Add**, then **Add custom connector**.

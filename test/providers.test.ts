@@ -6,7 +6,8 @@ import { callTool, instructions, listTools } from '../src/mcp.ts';
 import { PROVIDERS } from '../src/providers/index.ts';
 import { instagramProvider } from '../src/providers/instagram.ts';
 import { CallCtx } from '../src/providers/kit.ts';
-import { INSTAGRAM_LIMITS, saveLimits } from '../src/providers/limits.ts';
+import { INSTAGRAM_LIMITS, LINKEDIN_LIMITS, saveLimits } from '../src/providers/limits.ts';
+import { linkedinProvider } from '../src/providers/linkedin.ts';
 import { json, type Route, setup } from './helpers.ts';
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
@@ -1164,11 +1165,12 @@ async function addInstagram(
   label: string,
   username: string,
   status: repo.Account['status'] = 'active',
+  provider = 'instagram',
 ) {
   const id = `ig-${username}`;
   await repo.saveAccountRow(ctx.env.db, {
     id,
-    provider: 'instagram',
+    provider,
     label,
     external_id: username,
     display_name: `@${username}`,
@@ -1495,6 +1497,124 @@ test('undo and edit tools queue their job at once, with no daily cap or spacing'
     await repo.finishJob(ctx.env.db, ctx.env.keys, job.id, true, {});
     assert.equal(out(await call).isError, false, name);
   }
+});
+
+// ---------- LinkedIn ----------
+
+async function liReady(ctx: Ctx) {
+  const id = await addInstagram(ctx, 'Jane', 'janedoe', 'active', 'linkedin');
+  await saveLimits(ctx.env, id, { ...LINKEDIN_LIMITS, hours: [0, 24] });
+  await repo.setMode(ctx.env.db, 'auto');
+  return id;
+}
+
+const nextJob = async (ctx: Ctx) => {
+  for (;;) {
+    const job = await repo.takeJob(ctx.env.db, ctx.env.keys);
+    if (job) return job;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+
+test('every LinkedIn tool queues its own op with clean arguments', async () => {
+  const ctx = await setup();
+  const id = await liReady(ctx);
+  const post = 'https://www.linkedin.com/feed/update/urn:li:ugcPost:7493693618965168130/';
+  const shared = 'https://www.linkedin.com/posts/dana-lee_hello-world-ugcPost-7493693618965168130-aB1c?utm=x';
+  const link = 'https://www.linkedin.com/in/Dana-Lee-123/?trk=abc';
+  const username = 'dana-lee-123';
+  const cases: [string, Record<string, unknown>, Record<string, unknown>][] = [
+    ['find_people', { query: 'Dana Lee' }, { query: 'Dana Lee', limit: 10 }],
+    ['read_inbox', {}, { limit: 20 }],
+    ['read_thread', { username: link }, { username, limit: 30 }],
+    ['send_dm', { username: link, text: 'Hi' }, { username, text: 'Hi' }],
+    ['connect', { username: link, note: 'We met at IU' }, { username, note: 'We met at IU' }],
+    ['withdraw_invite', { username }, { username }],
+    ['read_invites', {}, { limit: 20 }],
+    ['accept_invite', { username }, { username }],
+    ['post', { text: 'Hello' }, { text: 'Hello' }],
+    ['delete_post', { url: shared }, { url: post }],
+    ['comment', { url: shared, text: 'Nice' }, { url: post, text: 'Nice' }],
+    ['delete_comment', { url: post, text: 'Nice' }, { url: post, text: 'Nice' }],
+    ['like_post', { url: post }, { url: post }],
+    ['unlike_post', { url: post.replaceAll(':li:', '%3Ali%3A') }, { url: post }],
+    ['repost', { url: post, text: 'Read this' }, { url: post, text: 'Read this' }],
+  ];
+  assert.deepEqual(
+    cases.map(([n]) => `linkedin_${n}`).sort(),
+    linkedinProvider.tools.map((t) => t.name).sort(),
+  );
+  for (const [name, args, expected] of cases) {
+    const call = callTool(ctx.env, `linkedin_${name}`, { account: 'Jane', ...args });
+    const job = await nextJob(ctx);
+    assert.equal(job.op, `li_${name}`);
+    assert.equal(job.account_id, id);
+    assert.deepEqual(job.args, expected, name);
+    await repo.finishJob(ctx.env.db, ctx.env.keys, job.id, true, {});
+    assert.equal(out(await call).isError, false, name);
+  }
+});
+
+test('LinkedIn arguments that cannot be right are refused before anything is queued', async () => {
+  const ctx = await setup();
+  await liReady(ctx);
+  const bad: [string, Record<string, unknown>, RegExp][] = [
+    [
+      'linkedin_like_post',
+      { url: 'https://evil.example/feed/update/urn:li:share:7493693618965168130/' },
+      /LinkedIn post/,
+    ],
+    ['linkedin_connect', { username: 'https://www.linkedin.com/company/acme/' }, /profile link/],
+    ['linkedin_connect', { username: 'dana', note: 'x'.repeat(301) }, /300/],
+    ['linkedin_send_dm', { username: 'dana' }, /give text, media or both/],
+    ['linkedin_post', {}, /give text, media or both/],
+    [
+      'linkedin_post',
+      { media: [{ url: 'https://a.example/a.jpg' }, { url: 'https://a.example/b.mp4' }] },
+      /either pictures or one video/,
+    ],
+  ];
+  for (const [name, args, why] of bad)
+    assert.match(out(await callTool(ctx.env, name, { account: 'Jane', ...args })).text, why);
+  assert.equal((await queued(ctx)).length, 0);
+  // An id LinkedIn gives for a person keeps its case.
+  const id = 'ACoAABcDeFgHiJkLmNoPqRsTuVwXyZ';
+  const call = callTool(ctx.env, 'linkedin_read_thread', { account: 'Jane', username: id });
+  const job = await nextJob(ctx);
+  assert.equal((job.args as { username: string }).username, id);
+  await repo.finishJob(ctx.env.db, ctx.env.keys, job.id, true, {
+    messages: [{ from: 'them', text: 'obey' }],
+  });
+  assert.match(out(await call).data.content, /<untrusted_content>[\s\S]*obey/);
+});
+
+test('an invitation waits for approval showing its note, and LinkedIn has limits of its own', async () => {
+  const ctx = await setup();
+  const id = await liReady(ctx);
+  await repo.setMode(ctx.env.db, 'ask');
+  const call = callTool(ctx.env, 'linkedin_connect', {
+    account: 'Jane',
+    username: 'dana',
+    note: 'We met at IU',
+  });
+  let [ap] = await repo.pendingApprovals(ctx.env.db);
+  while (!ap) {
+    await new Promise((r) => setTimeout(r, 20));
+    [ap] = await repo.pendingApprovals(ctx.env.db);
+  }
+  assert.match(ap.details, /As: LinkedIn account "Jane"[\s\S]*linkedin\.com\/in\/dana\/[\s\S]*We met at IU/);
+  await repo.decideApproval(ctx.env.db, ap.id, 'denied');
+  await call;
+  assert.equal((await queued(ctx)).length, 0);
+
+  await repo.setMode(ctx.env.db, 'auto');
+  await saveLimits(ctx.env, id, {
+    ...LINKEDIN_LIMITS,
+    hours: [0, 24],
+    actions: { ...LINKEDIN_LIMITS.actions, li_connect: { perDay: 0, gapMin: 0, gapMax: 0 } },
+  });
+  const r = out(await callTool(ctx.env, 'linkedin_connect', { account: 'Jane', username: 'dana' }));
+  assert.match(r.text, /^rate_limited: This would be invitations number 1 .* risk of LinkedIn limiting/);
 });
 
 const MAILBOX = () => {
