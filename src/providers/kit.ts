@@ -2,6 +2,7 @@
 // that hands a tool a live token and a fetch helper.
 import { z } from 'zod';
 import type { Env } from '../config.ts';
+import { toB64 } from '../crypto.ts';
 import * as repo from '../db.ts';
 import type { Limits } from './limits.ts';
 
@@ -72,7 +73,7 @@ export class Shown {
 /** A tool result that is a picture. */
 export class ImageResult extends Shown {
   constructor(bytes: Uint8Array, mimeType: string, about: Record<string, unknown>) {
-    super([{ type: 'image', data: bytes.toBase64(), mimeType }], about);
+    super([{ type: 'image', data: toB64(bytes), mimeType }], about);
   }
 }
 

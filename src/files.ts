@@ -4,7 +4,7 @@
 import type { Hono } from 'hono';
 import type { AppEnv } from './app.ts';
 import type { Env } from './config.ts';
-import { b64url, fromB64, hmac, randomToken, safeEqual } from './crypto.ts';
+import { b64url, fromB64, hmac, randomToken, safeEqual, toB64 } from './crypto.ts';
 import * as repo from './db.ts';
 import { officeKind, officeText } from './office.ts';
 import { uploadPage } from './pages.ts';
@@ -82,7 +82,10 @@ export function opened(res: Response, link: string, name?: string): StoredFile {
     size: Number(res.headers.get('Content-Length')) || undefined,
     link,
     open: async () => res,
-    close: () => void res.body?.cancel().catch(() => {}),
+    close: () =>
+      void res.body?.cancel().catch(() => {
+        // Nobody reads this download any more, so a failure to stop it changes nothing.
+      }),
   };
 }
 
@@ -191,8 +194,7 @@ export async function loadFile(env: Env, f: FileArg, max = MAX_FILE_BYTES): Prom
       type: fileType(f.name, 'text/plain'),
       bytes: new Uint8Array(new TextEncoder().encode(f.text)),
     };
-  if (f.base64 !== undefined)
-    return { name: f.name, type: fileType(f.name), bytes: new Uint8Array(Uint8Array.fromBase64(f.base64)) };
+  if (f.base64 !== undefined) return { name: f.name, type: fileType(f.name), bytes: fromB64(f.base64) };
   if (f.url !== undefined) {
     const res = await openLink(env, f.url);
     const type = fileType(f.name, res.headers.get('Content-Type'));
@@ -305,7 +307,7 @@ export async function viewFile(env: Env, ref: string, maxChars: number): Promise
             resource: {
               uri: `switchboard://file/${encodeURIComponent(name)}`,
               mimeType: type,
-              blob: bytes.toBase64(),
+              blob: toB64(bytes),
             },
           },
           ...(preview?.blocks ?? []),
