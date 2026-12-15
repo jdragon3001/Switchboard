@@ -1799,3 +1799,104 @@ test('what a new chat is told stays small and complete as apps are added', async
     assert.ok(size <= 2300, `${t.name} takes ${size} characters in every chat`);
   }
 });
+
+const sendAs: Route = (req) => {
+  if (!new URL(req.url).pathname.endsWith('/settings/sendAs')) return;
+  return json({
+    sendAs: [
+      { sendAsEmail: 'jack@main.test', isPrimary: true, isDefault: true },
+      { sendAsEmail: 'jack@brand.test', displayName: 'Jack W', verificationStatus: 'accepted' },
+      { sendAsEmail: 'jack@unverified.test', verificationStatus: 'pending' },
+    ],
+  });
+};
+
+test('a reply goes from the alias the email was sent to, and the preview names it', async () => {
+  let raw = '';
+  const ctx = await setup([
+    sendAs,
+    async (req) => {
+      const u = new URL(req.url);
+      if (u.pathname.endsWith('/messages/send')) {
+        raw = Buffer.from(((await req.json()) as { raw: string }).raw, 'base64url').toString();
+        return json({ id: 's1', threadId: 't1' });
+      }
+      if (u.pathname.endsWith('/messages/o1'))
+        return json({
+          id: 'o1',
+          threadId: 't1',
+          payload: {
+            headers: [
+              { name: 'From', value: 'Ana <ana@x.test>' },
+              { name: 'To', value: 'Jack <JACK@brand.test>' },
+              { name: 'Subject', value: 'Hi' },
+            ],
+          },
+        });
+    },
+  ]);
+  await addAccount(ctx, 'google', 'Work', fresh('w'));
+  await repo.setMode(ctx.env.db, 'auto');
+  const r = out(
+    await callTool(ctx.env, 'gmail_send', { account: 'Work', body: 'Yes', reply_to_message_id: 'o1' }),
+  );
+  assert.match(r.data.summary, /^From jack@brand.test to Ana <ana@x.test>/);
+  assert.equal(r.data.from, 'jack@brand.test');
+  assert.match(raw, /^From: =\?UTF-8\?B\?[^?]+\?= <jack@brand.test>\r$/m);
+});
+
+test('from picks a send-as address, and an address the account lacks is refused before sending', async () => {
+  let raw = '';
+  const ctx = await setup([
+    sendAs,
+    async (req) => {
+      if (new URL(req.url).pathname.endsWith('/drafts')) {
+        raw = Buffer.from(
+          ((await req.json()) as { message: { raw: string } }).message.raw,
+          'base64url',
+        ).toString();
+        return json({ id: 'd1', message: { id: 'm1', threadId: 't1' } });
+      }
+    },
+  ]);
+  await addAccount(ctx, 'google', 'Work', fresh('w'));
+  await repo.setMode(ctx.env.db, 'auto');
+  const draft = out(
+    await callTool(ctx.env, 'gmail_create_draft', {
+      account: 'Work',
+      to: 'a@x.test',
+      body: 'b',
+      from: 'jack@brand.test',
+    }),
+  );
+  assert.equal(draft.data.from, 'jack@brand.test');
+  assert.match(raw, /^From: .*<jack@brand.test>\r$/m);
+
+  // The default address needs no From line: Gmail adds it with the owner's name.
+  await callTool(ctx.env, 'gmail_create_draft', {
+    account: 'Work',
+    to: 'a@x.test',
+    body: 'b',
+    from: 'jack@main.test',
+  });
+  assert.doesNotMatch(raw, /^From:/m);
+
+  for (const from of ['jack@unverified.test', 'someone@else.test']) {
+    const r = out(
+      await callTool(ctx.env, 'gmail_send', { account: 'Work', to: 'a@x.test', body: 'b', from }),
+    );
+    assert.match(
+      r.text,
+      /^invalid_input: Work can't send as .* It can send as: jack@main.test, jack@brand.test\.$/,
+    );
+  }
+  assert.ok(!ctx.calls.some((c) => c.url.endsWith('/messages/send')));
+});
+
+test('list_accounts shows the addresses a Google account can send as', async () => {
+  const ctx = await setup([sendAs]);
+  await addAccount(ctx, 'google', 'Work', fresh('w'));
+  const r = out(await callTool(ctx.env, 'list_accounts', {}));
+  assert.deepEqual(r.data.accounts[0].send_as, ['jack@main.test', 'jack@brand.test']);
+  assert.equal(r.data.accounts[0].default_from, 'jack@main.test');
+});

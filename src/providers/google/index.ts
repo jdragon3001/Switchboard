@@ -4,7 +4,7 @@ import { calendarTools } from './calendar.ts';
 import { contactTools } from './contacts.ts';
 import { driveTools, openDriveFile } from './drive.ts';
 import { folderTools } from './folders.ts';
-import { gmailTools, openAttachment } from './gmail.ts';
+import { gmailTools, openAttachment, sendAsList } from './gmail.ts';
 
 /** Gmail rules, contacts and Meet, which arrived later (docs/adr/0006). */
 const LATER_SCOPES = [
@@ -31,7 +31,7 @@ export const google: Provider = {
   id: 'google',
   displayName: 'Google',
   about:
-    'gmail_* for mail (gmail_send with `folder` keeps a project and its answers out of the inbox), drive_* for files, calendar_* for events, contacts_find for people. For anything else, such as Docs, Sheets, Slides, Forms and Meet: google_discover, then google_read or google_write.',
+    'gmail_* for mail (gmail_send with `folder` keeps a project and its answers out of the inbox; `from` picks one of the send-as addresses list_accounts shows), drive_* for files, calendar_* for events, contacts_find for people. For anything else, such as Docs, Sheets, Slides, Forms and Meet: google_discover, then google_read or google_write.',
   auth: {
     kind: 'oauth2',
     authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
@@ -59,6 +59,14 @@ export const google: Provider = {
       'https://openidconnect.googleapis.com/v1/userinfo',
     );
     return { externalId: me.sub, displayName: me.email ?? me.name ?? me.sub };
+  },
+  async accountFacts(ctx) {
+    const list = await sendAsList(ctx);
+    if (list.length < 2) return {};
+    return {
+      send_as: list.map((a) => a.sendAsEmail),
+      default_from: list.find((a) => a.isDefault)?.sendAsEmail,
+    };
   },
   file(ctx, id) {
     const at = id.indexOf('/');

@@ -90,7 +90,7 @@ const listAccountsTool = {
   name: 'list_accounts',
   title: 'List accounts',
   description:
-    'Lists every account connected to Switchboard: app, label (pass it as `account` to other tools), the email or workspace, and status.',
+    'Lists every account connected to Switchboard: app, label (pass it as `account` to other tools), the email or workspace, and status. A Google account that can send as more than one address lists them in send_as.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, openWorldHint: false },
 };
@@ -231,12 +231,23 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       const accounts = await repo.listAccounts(env.db);
       const out = {
         mode: await repo.getMode(env.db),
-        accounts: accounts.map((a) => ({
-          app: PROVIDERS.find((p) => p.id === a.provider)?.displayName ?? a.provider,
-          account: a.label,
-          name: a.display_name,
-          status: a.status,
-        })),
+        accounts: await Promise.all(
+          accounts.map(async (a) => {
+            const p = PROVIDERS.find((x) => x.id === a.provider);
+            // Extra facts are a help, never a reason for the list to fail.
+            const facts =
+              p?.accountFacts && a.status === 'active'
+                ? await p.accountFacts(new CallCtx(env, p, a)).catch(() => ({}))
+                : {};
+            return {
+              app: p?.displayName ?? a.provider,
+              account: a.label,
+              name: a.display_name,
+              status: a.status,
+              ...facts,
+            };
+          }),
+        ),
       };
       await repo.audit(env.db, {
         tool: name,

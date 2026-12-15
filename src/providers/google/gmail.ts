@@ -13,7 +13,7 @@ import {
   untrusted,
 } from '../../text.ts';
 import { type CallCtx, type FileArg, fileRef, filesArg, type StoredFile, ToolError, tool } from '../kit.ts';
-import { answersFrom, fileSent, prepareFolder } from './folders.ts';
+import { addresses, answersFrom, fileSent, prepareFolder } from './folders.ts';
 
 const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const UPLOAD = 'https://gmail.googleapis.com/upload/gmail/v1/users/me';
@@ -254,6 +254,13 @@ export const gmailTools = [
       body: z.string().describe('Plain-text body.'),
       reply_to_message_id: z.string().optional().describe('Gmail message id to reply to.'),
       files: filesArg.optional().describe('Files to attach, up to 18 MB together.'),
+      from: z
+        .string()
+        .regex(NO_CRLF)
+        .optional()
+        .describe(
+          'Send-as address (list_accounts shows them): pick the one that fits the email. Left out, a reply goes from the address written to, a new email from the default.',
+        ),
     }),
     async run(ctx, input) {
       return createDraft(ctx, input);
@@ -280,6 +287,13 @@ export const gmailTools = [
       body: z.string().describe('Plain-text body.'),
       reply_to_message_id: z.string().optional().describe('Gmail message id to reply to.'),
       files: filesArg.optional().describe('Files to attach, up to 18 MB together.'),
+      from: z
+        .string()
+        .regex(NO_CRLF)
+        .optional()
+        .describe(
+          'Send-as address (list_accounts shows them): pick the one that fits the email. Left out, a reply goes from the address written to, a new email from the default.',
+        ),
       folder: z
         .string()
         .trim()
@@ -290,16 +304,16 @@ export const gmailTools = [
         ),
     }),
     async preview(ctx, input) {
-      const { to, subject } = await compose(ctx, input);
+      const { to, subject, from } = await compose(ctx, input);
       const people = input.folder ? answersFrom(ctx, `${to},${input.cc ?? ''}`) : [];
       return {
         action: 'Send an email',
-        summary: `From ${ctx.account.display_name ?? ctx.account.label} to ${to} · ${subject ?? '(no subject)'}`,
-        details: `From: ${ctx.account.display_name ?? ctx.account.label}\nTo: ${to}${input.cc ? `\nCc: ${input.cc}` : ''}\nSubject: ${subject ?? ''}${input.folder ? `\nFolder: ${input.folder}. From now on, mail from ${people.join(', ')} goes there and skips the inbox.` : ''}${input.files ? `\n${await fileLines(ctx.env, input.files)}` : ''}\n\n${input.body}`,
+        summary: `From ${sender(ctx, from)} to ${to} · ${subject ?? '(no subject)'}`,
+        details: `From: ${sender(ctx, from)}\nTo: ${to}${input.cc ? `\nCc: ${input.cc}` : ''}\nSubject: ${subject ?? ''}${input.folder ? `\nFolder: ${input.folder}. From now on, mail from ${people.join(', ')} goes there and skips the inbox.` : ''}${input.files ? `\n${await fileLines(ctx.env, input.files)}` : ''}\n\n${input.body}`,
       };
     },
     async run(ctx, input) {
-      const { to, subject, mime, threadId } = await compose(ctx, input);
+      const { to, subject, mime, threadId, from } = await compose(ctx, input);
       const folder = input.folder && (await prepareFolder(ctx, input.folder, `${to},${input.cc ?? ''}`));
       const sent = await submit<{ id: string; threadId: string }>(
         ctx,
@@ -310,12 +324,20 @@ export const gmailTools = [
       const filed = folder && (await fileSent(ctx, sent.id, folder));
       const note =
         filed === false ? 'Sent, but it could not be put in the folder. Do not send it again.' : 'Sent.';
-      return { message_id: sent.id, thread_id: sent.threadId, to, subject, folder: input.folder, note };
+      return {
+        message_id: sent.id,
+        thread_id: sent.threadId,
+        from: sender(ctx, from),
+        to,
+        subject,
+        folder: input.folder,
+        note,
+      };
     },
   }),
 ];
 
-type Compose = { to?: string; cc?: string; subject?: string; body: string } & {
+type Compose = { to?: string; cc?: string; subject?: string; body: string; from?: string } & {
   reply_to_message_id?: string;
   files?: FileArg[];
 };
@@ -355,16 +377,59 @@ function submit<T>(
   });
 }
 
+interface SendAs {
+  sendAsEmail: string;
+  displayName?: string;
+  isDefault?: boolean;
+  verificationStatus?: string;
+}
+
+/** The addresses this account may send as: its own, and each verified "Send mail as" alias. */
+export async function sendAsList(ctx: CallCtx): Promise<SendAs[]> {
+  const r = await ctx.api<{ sendAs?: SendAs[] }>(`${API}/settings/sendAs`);
+  return (r.sendAs ?? []).filter((a) => (a.verificationStatus ?? 'accepted') === 'accepted');
+}
+
+const sender = (ctx: CallCtx, from?: SendAs) =>
+  from?.sendAsEmail ?? ctx.account.display_name ?? ctx.account.label;
+
+/** The send-as address an email goes from. Asked for: it must be one of the account's. A reply: the address the
+ * original went to, or came from when it was ours. Otherwise, or if the aliases can't be read, Gmail's default. */
+async function chooseFrom(ctx: CallCtx, asked?: string, orig?: Message): Promise<SendAs | undefined> {
+  if (!asked && !orig) return undefined;
+  let list: SendAs[];
+  try {
+    list = await sendAsList(ctx);
+  } catch (e) {
+    if (asked) throw e;
+    return undefined;
+  }
+  const find = (email: string) => list.find((a) => a.sendAsEmail.toLowerCase() === email);
+  if (asked) {
+    const hit = addresses(asked).map(find).find(Boolean);
+    if (!hit)
+      throw new ToolError(
+        'invalid_input',
+        `${ctx.account.label} can't send as ${asked}. It can send as: ${list.map((a) => a.sendAsEmail).join(', ')}.`,
+      );
+    return hit;
+  }
+  const seen = ['From', 'To', 'Cc', 'Delivered-To'].flatMap((h) => addresses(header(orig, h)));
+  return seen.map(find).find(Boolean);
+}
+
 /** Builds the MIME message, filling in the recipient, subject and threading headers for a reply. */
 async function compose(ctx: CallCtx, input: Compose) {
   let to = input.to;
   let subject = input.subject;
   let threadId: string | undefined;
+  let original: Message | undefined;
   const extra: string[] = [];
   if (input.reply_to_message_id) {
     const orig = await ctx.api<Message>(
-      `${API}/messages/${encodeURIComponent(input.reply_to_message_id)}?format=metadata&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=References`,
+      `${API}/messages/${encodeURIComponent(input.reply_to_message_id)}?format=metadata&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=References&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Delivered-To`,
     );
+    original = orig;
     threadId = orig.threadId;
     to ||= header(orig, 'Reply-To') || header(orig, 'From');
     const s = header(orig, 'Subject');
@@ -377,6 +442,12 @@ async function compose(ctx: CallCtx, input: Compose) {
       );
   }
   if (!to) throw new ToolError('invalid_input', 'to is required unless reply_to_message_id is set');
+  const from = await chooseFrom(ctx, input.from, original);
+  // Gmail fills in the default address itself, with the name it knows; an alias needs naming.
+  if (from && !from.isDefault)
+    extra.unshift(
+      `From: ${from.displayName ? `${word(from.displayName)} <${from.sendAsEmail}>` : from.sendAsEmail}`,
+    );
   const textPart = [
     'Content-Type: text/plain; charset="UTF-8"',
     'Content-Transfer-Encoding: base64',
@@ -388,6 +459,7 @@ async function compose(ctx: CallCtx, input: Compose) {
     to,
     subject,
     threadId,
+    from,
     /** The finished message. Files are fetched only here, so a preview downloads none. */
     async mime() {
       const files = await loadFiles(ctx.env, input.files ?? [], MAX_ATTACHED);
@@ -411,7 +483,7 @@ async function compose(ctx: CallCtx, input: Compose) {
 }
 
 async function createDraft(ctx: CallCtx, input: Compose) {
-  const { to, subject, mime, threadId } = await compose(ctx, input);
+  const { to, subject, mime, threadId, from } = await compose(ctx, input);
   const draft = await submit<{ id: string; message: { id: string; threadId: string } }>(
     ctx,
     'drafts',
@@ -422,6 +494,7 @@ async function createDraft(ctx: CallCtx, input: Compose) {
     draft_id: draft.id,
     message_id: draft.message.id,
     thread_id: draft.message.threadId,
+    from: sender(ctx, from),
     to,
     subject,
     note: 'Saved to Drafts. Nothing was sent.',
