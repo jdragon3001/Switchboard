@@ -8,7 +8,7 @@ import { instagramProvider } from '../src/providers/instagram.ts';
 import { CallCtx } from '../src/providers/kit.ts';
 import { INSTAGRAM_LIMITS, LINKEDIN_LIMITS, saveLimits } from '../src/providers/limits.ts';
 import { linkedinProvider } from '../src/providers/linkedin.ts';
-import { json, type Route, setup } from './helpers.ts';
+import { json, login, type Route, setup } from './helpers.ts';
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
 
@@ -1899,4 +1899,13 @@ test('list_accounts shows the addresses a Google account can send as', async () 
   const r = out(await callTool(ctx.env, 'list_accounts', {}));
   assert.deepEqual(r.data.accounts[0].send_as, ['jack@main.test', 'jack@brand.test']);
   assert.equal(r.data.accounts[0].default_from, 'jack@main.test');
+});
+
+test('the accounts page opens a Google account onto the addresses it sends as', async () => {
+  const ctx = await setup([sendAs]);
+  await addAccount(ctx, 'google', 'Work', fresh('w'));
+  const page = await (await ctx.request('/admin', { headers: { cookie: await login(ctx.request) } })).text();
+  assert.match(page, /<details class="sendas">[\s\S]*\+1<\/span>/);
+  assert.match(page, /jack@brand.test/);
+  assert.match(page, /jack@main.test <span class="chip">default<\/span>/);
 });

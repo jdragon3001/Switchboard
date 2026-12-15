@@ -8,7 +8,7 @@ import { randomToken, sha256 } from './crypto.ts';
 import * as repo from './db.ts';
 import { guideFor, placeFor } from './guides.ts';
 import { adminNav, guidePage, infoPage, layout, loginPage, messagePage } from './pages.ts';
-import { PROVIDERS, providerById } from './providers/index.ts';
+import { accountFacts, PROVIDERS, providerById } from './providers/index.ts';
 import { CallCtx, missingScopes, type OAuthSpec, type Provider, ToolError } from './providers/kit.ts';
 import { ACTION_NAMES, type Limits, limitsFor, saveLimits } from './providers/limits.ts';
 import {
@@ -553,8 +553,22 @@ async function waitingFor(env: Env, csrf: string, page: string) {
   }</div>`;
 }
 
+/** The account's address, opening onto every address it sends as when it has more than one. */
+function sub(name: string, facts?: Record<string, unknown>) {
+  const sendAs = (facts?.send_as as string[] | undefined) ?? [];
+  if (sendAs.length < 2) return html`<span class="sub">${name}</span>`;
+  return html`<details class="sendas"><summary class="sub" title="Addresses this account sends as">${name} <span class="chip">+${sendAs.length - 1}</span></summary>
+    <div class="menu"><div class="menu-head">Sends as</div>${sendAs.map(
+      (s) =>
+        html`<div class="addr">${s}${s === facts?.default_from ? html` <span class="chip">default</span>` : ''}</div>`,
+    )}</div></details>`;
+}
+
 async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
   const accounts = await repo.listAccounts(env.db);
+  const facts = new Map(
+    await Promise.all(accounts.map(async (a) => [a.id, await accountFacts(env, a)] as const)),
+  );
   const csrfField = html`<input type="hidden" name="csrf" value="${csrf}">`;
   const labelInput = html`<input type="text" name="label" placeholder="Name, e.g. Work" required maxlength="${LABEL_MAX}" title="${LABEL_HELP}" autocomplete="off">`;
   const app = (p: Provider) => {
@@ -562,7 +576,7 @@ async function dashboard(env: Env, csrf: string, msg?: string, bad = false) {
     const canOAuth = p.auth.kind === 'oauth2' && configured(env, p);
     const [letter, color] = LOGO[p.id] ?? [p.displayName.charAt(0), '#666'];
     const row = (a: (typeof mine)[number]) => html`<div class="row">
-  <span class="name">${a.label}</span><span class="sub">${a.display_name}</span>
+  <span class="name">${a.label}</span>${sub(a.display_name, facts.get(a.id))}
   <div class="actions">
     ${
       p.auth.kind === 'browser'
