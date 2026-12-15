@@ -122,15 +122,15 @@ export async function findPeople(p: Page, query: string, limit: number): Promise
   return [...people.values()].slice(0, limit);
 }
 
-/** Opens a profile and returns its current username. */
-async function openProfile(p: Page, op: string, username: string): Promise<string> {
+/** Opens a profile and returns its current username. `moved` accepts the new name of someone who changed theirs. */
+async function openProfile(p: Page, op: string, username: string, moved = false): Promise<string> {
   await open(p, profileUrl(username));
   const name = await until(async () => {
     const now = usernameIn(p.url());
     return now && !isId(now) && now;
   }, 10_000);
   if (!name || /^\/404/.test(new URL(p.url()).pathname)) throw new Error(`${op}: LinkedIn has no profile by that name; nothing was done`);
-  if (!isId(username) && name !== username.toLowerCase()) throw new Error(`${op}: LinkedIn opened a different profile; nothing was done`);
+  if (!moved && !isId(username) && name !== username.toLowerCase()) throw new Error(`${op}: LinkedIn opened a different profile; nothing was done`);
   return name;
 }
 
@@ -360,7 +360,8 @@ async function findInvite(p: Page, page: string, verb: 'Accept' | 'Withdraw', us
 }
 
 export async function connect(p: Page, who: string, note?: string): Promise<string | undefined> {
-  const username = isId(who) ? await openProfile(p, 'connect', who) : who;
+  // The invitation lists the person under their current name, so an old one is swapped for it first.
+  const username = await openProfile(p, 'connect', who, true);
   await open(p, `${LI}/preload/custom-invite/?vanityName=${encodeURIComponent(username)}`);
   const box = dialog(p).first();
   if (!(await visible(box, 12_000))) {

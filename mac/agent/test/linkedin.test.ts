@@ -139,7 +139,7 @@ before(async () => {
         if (w.quirk === 'checkpoint' && path !== '/checkpoint/challenge/x') return go('/checkpoint/challenge/x');
         if (w.quirk === 'signedout' && path !== '/login') return go('/login');
         if (path === '/in/me/') return go(`/in/${w.me}/`);
-        if (path === `/in/${DANA}/`) return go('/in/dana-lee/');
+        if (path === `/in/${DANA}/` || path === '/in/old-dana/') return go('/in/dana-lee/');
         if (path.startsWith('/in/')) return html(profile('Dana Lee'));
         if (path.startsWith('/voyager/')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(people) });
         if (path === '/messaging/compose/') return html(url.searchParams.has('recipient') ? chat(url.searchParams.get('recipient')!) : inbox());
@@ -216,7 +216,9 @@ test('invites with a note, without one, and by id', { skip }, async () => {
   assert.equal(await li.connect('acct', 'sam'), undefined);
   w.sent = [];
   await li.connect('acct', DANA);
-  assert.deepEqual(w.events, ['invite|dana-lee|We met at IU', 'invite|sam|', 'invite|dana-lee|']);
+  w.sent = [];
+  await li.connect('acct', 'old-dana', 'Hi');
+  assert.deepEqual(w.events, ['invite|dana-lee|We met at IU', 'invite|sam|', 'invite|dana-lee|', 'invite|dana-lee|Hi']);
 });
 
 test('an invitation that cannot go as asked is refused, and one that does not show is not called sent', { skip }, async () => {
