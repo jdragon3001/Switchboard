@@ -30,7 +30,7 @@ const named = (all: Label[], name: string) =>
   all.find((l) => l.type !== 'system' && l.name.toLowerCase() === name.toLowerCase());
 
 /** The plain addresses in "Dana <dana@x.com>, sam@y.com". */
-const addresses = (list: string) => [
+export const addresses = (list: string) => [
   ...new Set((list.match(/[^\s<>,;:"'()]+@[^\s<>,;:"'()]+/g) ?? []).map((a) => a.toLowerCase())),
 ];
 

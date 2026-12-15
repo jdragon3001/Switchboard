@@ -18,7 +18,7 @@ It runs free on Cloudflare Workers, or on your own computer. It has one user: yo
 |---|---|
 | All | `list_accounts`, `switchboard_check`, `view_file` (opens a picture, PDF or document from any app), `upload_link` (hands over a file from your computer) |
 | Google, any method | `google_discover`, `google_read`, `google_write` (Gmail, Drive, Calendar, Docs, Sheets, Slides, Forms, Meet, Contacts) |
-| Gmail | `gmail_search`, `gmail_read_message`, `gmail_read_thread`, `gmail_list_labels`, `gmail_create_draft`, `gmail_send` (with `folder`, the email and its answers stay out of the inbox), `gmail_create_rule`, `gmail_list_rules`, `gmail_delete_rule` |
+| Gmail | `gmail_search`, `gmail_read_message`, `gmail_read_thread`, `gmail_list_labels`, `gmail_create_draft`, `gmail_send` (with `folder`, the email and its answers stay out of the inbox; with `from`, it goes from any of the account's send-as addresses, and a reply goes from the address written to), `gmail_create_rule`, `gmail_list_rules`, `gmail_delete_rule` |
 | Drive | `drive_search` (including pictures), `drive_list_folder`, `drive_read_file`, `drive_view_image`, `drive_upload_file` |
 | Calendar | `calendar_list_calendars`, `calendar_list_events`, `calendar_free_busy` |
 | Contacts | `contacts_find` |

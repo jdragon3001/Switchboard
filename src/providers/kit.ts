@@ -179,6 +179,8 @@ export interface Provider {
   whoami(ctx: CallCtx): Promise<{ externalId: string; displayName: string }>;
   /** Finds a file from the part of its id after the account. */
   file?(ctx: CallCtx, id: string): Promise<StoredFile>;
+  /** What Claude needs to know about one account to use it well, shown in list_accounts. */
+  accountFacts?(ctx: CallCtx): Promise<Record<string, unknown>>;
   tools: ToolDef[];
 }
 
