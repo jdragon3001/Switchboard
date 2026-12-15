@@ -375,7 +375,7 @@ export function guideFor(id: string, at: Place): Guide | undefined {
           ],
         },
         notes: [
-          'Claude can find people, read the inbox and chats, send messages, invite people to connect with or without a note, withdraw and accept invitations, post text, pictures or a video, comment, like and repost. Every action follows the mode you set in **Settings**.',
+          'Claude can find people, read the inbox and chats, send messages, invite people to connect with or without a note, list the invitations sent and received, withdraw and accept invitations, post text, pictures or a video, comment, like and repost. Every action follows the mode you set in **Settings**.',
           'A free LinkedIn account can add a note to only a few invitations a month. Claude tells you when none are left.',
           'Claude never spends InMail credits: a message goes only to a connection or someone already in your inbox.',
           'Set LinkedIn to English in that window: Switchboard finds the buttons by their English names.',

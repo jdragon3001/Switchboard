@@ -1530,7 +1530,8 @@ test('every LinkedIn tool queues its own op with clean arguments', async () => {
     ['send_dm', { username: link, text: 'Hi' }, { username, text: 'Hi' }],
     ['connect', { username: link, note: 'We met at IU' }, { username, note: 'We met at IU' }],
     ['withdraw_invite', { username }, { username }],
-    ['read_invites', {}, { limit: 20 }],
+    ['read_invites', {}, { direction: 'received', limit: 20 }],
+    ['read_invites', { direction: 'sent', limit: 5 }, { direction: 'sent', limit: 5 }],
     ['accept_invite', { username }, { username }],
     ['post', { text: 'Hello' }, { text: 'Hello' }],
     ['delete_post', { url: shared }, { url: post }],
@@ -1541,7 +1542,7 @@ test('every LinkedIn tool queues its own op with clean arguments', async () => {
     ['repost', { url: post, text: 'Read this' }, { url: post, text: 'Read this' }],
   ];
   assert.deepEqual(
-    cases.map(([n]) => `linkedin_${n}`).sort(),
+    [...new Set(cases.map(([n]) => `linkedin_${n}`))].sort(),
     linkedinProvider.tools.map((t) => t.name).sort(),
   );
   for (const [name, args, expected] of cases) {

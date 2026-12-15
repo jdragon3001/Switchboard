@@ -83,7 +83,7 @@ export interface LiDriver {
   // Returns a note such as how many personal notes are left this month.
   connect(accountId: string, username: string, note?: string): Promise<string | undefined>;
   withdrawInvite(accountId: string, username: string): Promise<void>;
-  readInvites(accountId: string, limit: number): Promise<Invite[]>;
+  readInvites(accountId: string, limit: number, sent?: boolean): Promise<Invite[]>;
   acceptInvite(accountId: string, username: string): Promise<void>;
   post(accountId: string, text: string | undefined, files: string[]): Promise<string | undefined>;
   deletePost(accountId: string, url: string): Promise<void>;

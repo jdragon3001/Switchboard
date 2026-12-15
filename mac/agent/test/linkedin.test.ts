@@ -145,6 +145,10 @@ before(async () => {
         if (path === '/messaging/compose/') return html(url.searchParams.has('recipient') ? chat(url.searchParams.get('recipient')!) : inbox());
         if (path === '/preload/custom-invite/') return html(invite(url.searchParams.get('vanityName')!));
         if (w.quirk === 'unloaded' && w.events.length && path.includes('/invitation-manager/')) return html(page('<main></main>'));
+        if (w.quirk === 'slowlist' && w.events.length && path.includes('/invitation-manager/')) {
+          w.quirk = '';
+          return html(page('<main></main>'));
+        }
         if (path.endsWith('/sent/')) return html(invites(w.sent, 'Withdraw'));
         if (path.endsWith('/received/')) return html(invites(w.received, 'Accept'));
         if (path === '/search/results/people/') return html(search());
@@ -230,6 +234,18 @@ test('an invitation that cannot go as asked is refused, and one that does not sh
   await fails('weekly', () => li.connect('acct', 'sam'), Blocked, ['invite|sam|']);
   w.events = [];
   await fails('vanish', () => li.connect('acct', 'sam'), /not in the list of sent ones/, ['invite|sam|']);
+});
+
+test('an invitation is confirmed even when the sent list loads only the second time', { skip }, async () => {
+  w.quirk = 'slowlist';
+  await li.connect('acct', 'sam', 'Hi');
+  assert.deepEqual(w.events, ['invite|sam|Hi']);
+});
+
+test('lists the invitations sent and still waiting', { skip }, async () => {
+  w.sent = ['amy', 'bo'];
+  assert.deepEqual((await li.readInvites('acct', 20, true)).map((i) => [i.username, i.about]), [['amy', 'amy · I liked your talk'], ['bo', 'bo · I liked your talk']]);
+  assert.deepEqual(w.events, []);
 });
 
 test('withdraws, lists and accepts only the named person', { skip }, async () => {

@@ -26,7 +26,7 @@ It runs free on Cloudflare Workers, or on your own computer. It has one user: yo
 | Notion | `notion_search`, `notion_read_page`, `notion_query_database`, `notion_create_page`, `notion_update_page`, `notion_edit_content`, `notion_comment`, `notion_add_files`, and the rest of the API with `notion_read` and `notion_write` |
 | Linear | `linear_search_issues`, `linear_get_issue`, `linear_create_issue`, `linear_update_issue`, `linear_comment`, and the rest of the API with `linear_read` and `linear_write` |
 | Instagram | `instagram_read_inbox`, `instagram_read_thread`, `instagram_send_dm`, `instagram_like_post`, `instagram_comment`, `instagram_post` (photo, video or carousel), `instagram_post_reel`, `instagram_post_story`, `instagram_repost` |
-| LinkedIn | `linkedin_find_people`, `linkedin_read_inbox`, `linkedin_read_thread`, `linkedin_send_dm`, `linkedin_connect` (with or without a note), `linkedin_withdraw_invite`, `linkedin_read_invites`, `linkedin_accept_invite`, `linkedin_post`, `linkedin_delete_post`, `linkedin_comment`, `linkedin_delete_comment`, `linkedin_like_post`, `linkedin_unlike_post`, `linkedin_repost` |
+| LinkedIn | `linkedin_find_people`, `linkedin_read_inbox`, `linkedin_read_thread`, `linkedin_send_dm`, `linkedin_connect` (with or without a note), `linkedin_withdraw_invite`, `linkedin_read_invites` (sent or received), `linkedin_accept_invite`, `linkedin_post`, `linkedin_delete_post`, `linkedin_comment`, `linkedin_delete_comment`, `linkedin_like_post`, `linkedin_unlike_post`, `linkedin_repost` |
 
 Every tool takes an `account` argument: the name you gave the account. Search tools also take `account: "all"` and label each result with its account. An app's tools appear only once one of its accounts is connected.
 

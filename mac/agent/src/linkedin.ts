@@ -25,7 +25,7 @@ export function createLinkedInDriver(opts: DriverOptions = {}): LiDriver {
     sendDm: (id, username, text, file) => run(id, (p) => li.sendDm(p, username, text, file)),
     connect: (id, username, note) => run(id, (p) => li.connect(p, username, note)),
     withdrawInvite: (id, username) => run(id, (p) => li.withdrawInvite(p, username)),
-    readInvites: (id, limit) => run(id, (p) => li.readInvites(p, limit)),
+    readInvites: (id, limit, sent) => run(id, (p) => li.readInvites(p, limit, sent)),
     acceptInvite: (id, username) => run(id, (p) => li.acceptInvite(p, username)),
     post: (id, text, files) => run(id, (p) => li.post(p, text, files)),
     deletePost: (id, url) => run(id, (p) => li.deletePost(p, url)),

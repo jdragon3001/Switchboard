@@ -92,7 +92,8 @@ LinkedIn ops start with `li_`, so a Mac app older than them answers "unknown op"
 - `li_connect` `{ "username", "note"? }` → `{ "invited": true, "with_note": boolean, "note"?: "…" }`, reported only once the invitation
   shows in the list of sent ones. `not_supported`, with nothing sent, when no notes are left or no invitation is offered.
 - `li_withdraw_invite`, `li_accept_invite` `{ "username" }` → `{ "withdrawn": true }`, `{ "accepted": true }`
-- `li_read_invites` `{ "limit"? }` → `{ "invites": [{ "name", "username", "about" }] }`
+- `li_read_invites` `{ "direction"?: "received" | "sent", "limit"? }` → `{ "invites": [{ "name", "username", "about" }] }`; `about` holds
+  each row's text, such as its headline, "Sent today" and the note
 - `li_post` `{ "text"?, "media"?: [Media] (up to 9 pictures, or one video) }` → `{ "posted": true, "url"? }`
 - `li_comment` `{ "url", "text" }` → `{ "commented": true }`; `li_delete_comment` `{ "url", "text" }` → `{ "deleted": true }` (own, exact text, newest)
 - `li_like_post`, `li_unlike_post` `{ "url" }` → `{ "liked": true }`, `{ "unliked": true }`, with a `note` when nothing needed doing
