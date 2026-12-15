@@ -5,7 +5,7 @@ import type { Env } from './config.ts';
 import { randomToken } from './crypto.ts';
 import * as repo from './db.ts';
 import { uploadLink, viewFile } from './files.ts';
-import { PROVIDERS } from './providers/index.ts';
+import { accountFacts, PROVIDERS } from './providers/index.ts';
 import {
   type Block,
   CallCtx,
@@ -232,21 +232,13 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       const out = {
         mode: await repo.getMode(env.db),
         accounts: await Promise.all(
-          accounts.map(async (a) => {
-            const p = PROVIDERS.find((x) => x.id === a.provider);
-            // Extra facts are a help, never a reason for the list to fail.
-            const facts =
-              p?.accountFacts && a.status === 'active'
-                ? await p.accountFacts(new CallCtx(env, p, a)).catch(() => ({}))
-                : {};
-            return {
-              app: p?.displayName ?? a.provider,
-              account: a.label,
-              name: a.display_name,
-              status: a.status,
-              ...facts,
-            };
-          }),
+          accounts.map(async (a) => ({
+            app: PROVIDERS.find((p) => p.id === a.provider)?.displayName ?? a.provider,
+            account: a.label,
+            name: a.display_name,
+            status: a.status,
+            ...(await accountFacts(env, a)),
+          })),
         ),
       };
       await repo.audit(env.db, {

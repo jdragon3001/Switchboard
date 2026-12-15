@@ -105,6 +105,13 @@ details.more > summary { list-style:none; } details.more > summary::-webkit-deta
 details.more[open] > .menu { position:absolute; right:0; top:calc(100% + 4px); z-index:5; background:var(--panel); border-radius:10px; padding:10px; width:min(290px, 85vw); box-shadow:var(--shadow); display:grid; gap:8px; }
 .menu form { display:flex; gap:6px; margin:0; } .menu input { flex:1; min-width:0; }
 .menu .danger { width:100%; }
+details.sendas { position:relative; flex:1; min-width:0; }
+details.sendas > summary { list-style:none; cursor:pointer; display:block; } details.sendas > summary::-webkit-details-marker { display:none; }
+details.sendas > summary:hover { color:var(--fg); }
+details.sendas[open] > .menu { position:absolute; left:0; top:calc(100% + 4px); z-index:5; background:var(--panel); border-radius:10px; padding:8px 10px; width:max-content; max-width:85vw; box-shadow:var(--shadow); display:grid; gap:4px; }
+.sendas .menu-head { color:var(--faint); font-size:12px; }
+.sendas .addr { font-size:13px; }
+.chip { display:inline-block; padding:0 6px; border-radius:999px; background:var(--hover); color:var(--muted); font-size:11.5px; line-height:18px; }
 
 /* Settings. */
 .modes { display:grid; gap:2px; padding:6px; }
