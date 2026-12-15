@@ -139,12 +139,16 @@ before(async () => {
         if (w.quirk === 'checkpoint' && path !== '/checkpoint/challenge/x') return go('/checkpoint/challenge/x');
         if (w.quirk === 'signedout' && path !== '/login') return go('/login');
         if (path === '/in/me/') return go(`/in/${w.me}/`);
-        if (path === `/in/${DANA}/`) return go('/in/dana-lee/');
+        if (path === `/in/${DANA}/` || path === '/in/old-dana/') return go('/in/dana-lee/');
         if (path.startsWith('/in/')) return html(profile('Dana Lee'));
         if (path.startsWith('/voyager/')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(people) });
         if (path === '/messaging/compose/') return html(url.searchParams.has('recipient') ? chat(url.searchParams.get('recipient')!) : inbox());
         if (path === '/preload/custom-invite/') return html(invite(url.searchParams.get('vanityName')!));
         if (w.quirk === 'unloaded' && w.events.length && path.includes('/invitation-manager/')) return html(page('<main></main>'));
+        if (w.quirk === 'slowlist' && w.events.length && path.includes('/invitation-manager/')) {
+          w.quirk = '';
+          return html(page('<main></main>'));
+        }
         if (path.endsWith('/sent/')) return html(invites(w.sent, 'Withdraw'));
         if (path.endsWith('/received/')) return html(invites(w.received, 'Accept'));
         if (path === '/search/results/people/') return html(search());
@@ -216,7 +220,9 @@ test('invites with a note, without one, and by id', { skip }, async () => {
   assert.equal(await li.connect('acct', 'sam'), undefined);
   w.sent = [];
   await li.connect('acct', DANA);
-  assert.deepEqual(w.events, ['invite|dana-lee|We met at IU', 'invite|sam|', 'invite|dana-lee|']);
+  w.sent = [];
+  await li.connect('acct', 'old-dana', 'Hi');
+  assert.deepEqual(w.events, ['invite|dana-lee|We met at IU', 'invite|sam|', 'invite|dana-lee|', 'invite|dana-lee|Hi']);
 });
 
 test('an invitation that cannot go as asked is refused, and one that does not show is not called sent', { skip }, async () => {
@@ -228,6 +234,18 @@ test('an invitation that cannot go as asked is refused, and one that does not sh
   await fails('weekly', () => li.connect('acct', 'sam'), Blocked, ['invite|sam|']);
   w.events = [];
   await fails('vanish', () => li.connect('acct', 'sam'), /not in the list of sent ones/, ['invite|sam|']);
+});
+
+test('an invitation is confirmed even when the sent list loads only the second time', { skip }, async () => {
+  w.quirk = 'slowlist';
+  await li.connect('acct', 'sam', 'Hi');
+  assert.deepEqual(w.events, ['invite|sam|Hi']);
+});
+
+test('lists the invitations sent and still waiting', { skip }, async () => {
+  w.sent = ['amy', 'bo'];
+  assert.deepEqual((await li.readInvites('acct', 20, true)).map((i) => [i.username, i.about]), [['amy', 'amy · I liked your talk'], ['bo', 'bo · I liked your talk']]);
+  assert.deepEqual(w.events, []);
 });
 
 test('withdraws, lists and accepts only the named person', { skip }, async () => {

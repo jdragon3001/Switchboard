@@ -169,9 +169,13 @@ export const linkedinProvider: Provider = {
     }),
     tool({
       name: 'linkedin_read_invites',
-      description: 'Lists the people waiting for an answer to their invitation to connect, with any note.',
+      description:
+        'Lists invitations to connect that wait for an answer, newest first, with any note: the ones sent to this account, or with direction "sent" the ones it sent, with when. Check "sent" before calling an unsure invitation a failure.',
       kind: 'read',
-      input: z.object({ limit: z.number().int().min(1).max(50).default(20) }),
+      input: z.object({
+        direction: z.enum(['received', 'sent']).default('received'),
+        limit: z.number().int().min(1).max(50).default(20),
+      }),
       run: (ctx, i) => runJob(ctx, 'li_read_invites', i),
     }),
     tool({

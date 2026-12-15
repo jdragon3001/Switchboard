@@ -235,7 +235,7 @@ LinkedIn's official API cannot message or invite anyone, so Switchboard signs in
 3. In the menu-bar app, click **Sign in** next to the account. A Chrome window opens on LinkedIn: sign in as that account, including any code LinkedIn asks for. The window closes by itself.
 4. The account turns **Active**. Claude can now use it.
 
-- Claude can find people, read the inbox and chats, send messages, invite people to connect with or without a note, withdraw and accept invitations, post text, pictures or a video, comment, like and repost. Every action follows the mode you set in **Settings**.
+- Claude can find people, read the inbox and chats, send messages, invite people to connect with or without a note, list the invitations sent and received, withdraw and accept invitations, post text, pictures or a video, comment, like and repost. Every action follows the mode you set in **Settings**.
 - A free LinkedIn account can add a note to only a few invitations a month. Claude tells you when none are left.
 - Claude never spends InMail credits: a message goes only to a connection or someone already in your inbox.
 - Set LinkedIn to English in that window: Switchboard finds the buttons by their English names.

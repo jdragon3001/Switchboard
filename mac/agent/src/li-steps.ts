@@ -122,15 +122,15 @@ export async function findPeople(p: Page, query: string, limit: number): Promise
   return [...people.values()].slice(0, limit);
 }
 
-/** Opens a profile and returns its current username. */
-async function openProfile(p: Page, op: string, username: string): Promise<string> {
+/** Opens a profile and returns its current username. `moved` accepts the new name of someone who changed theirs. */
+async function openProfile(p: Page, op: string, username: string, moved = false): Promise<string> {
   await open(p, profileUrl(username));
   const name = await until(async () => {
     const now = usernameIn(p.url());
     return now && !isId(now) && now;
   }, 10_000);
   if (!name || /^\/404/.test(new URL(p.url()).pathname)) throw new Error(`${op}: LinkedIn has no profile by that name; nothing was done`);
-  if (!isId(username) && name !== username.toLowerCase()) throw new Error(`${op}: LinkedIn opened a different profile; nothing was done`);
+  if (!moved && !isId(username) && name !== username.toLowerCase()) throw new Error(`${op}: LinkedIn opened a different profile; nothing was done`);
   return name;
 }
 
@@ -341,12 +341,19 @@ async function inviteRows(p: Page, verb: 'Accept' | 'Withdraw', mark?: string): 
 }
 
 /** Opens the list of invitations and looks for one person's, scrolling a few screens down. `soFar` says what was done before. */
-async function findInvite(p: Page, page: string, verb: 'Accept' | 'Withdraw', username: string, soFar: string): Promise<boolean> {
-  await open(p, page);
-  // An empty list still has its heading. Without it nothing loaded, and a missing invitation would prove nothing.
-  if (!(await visible(p.locator(`main [aria-label^="${verb} "]`), 10_000)) && !(await visible(p.getByText('Manage invitations'), 2000))) {
-    throw new Error(`invitations: the list did not load; ${soFar}`);
+/** Opens a list of invitations, trying three times. An empty list still has its heading; without it nothing loaded. */
+async function openInvites(p: Page, page: string, verb: 'Accept' | 'Withdraw', soFar: string) {
+  for (let i = 0; i < 3; i++) {
+    await open(p, page);
+    if ((await visible(p.locator(`main [aria-label^="${verb} "]`), 10_000)) || (await visible(p.getByText('Manage invitations'), 2000))) return;
+    await pause(3000, 6000);
   }
+  throw new Error(`invitations: the list did not load; ${soFar}`);
+}
+
+async function findInvite(p: Page, page: string, verb: 'Accept' | 'Withdraw', username: string, soFar: string): Promise<boolean> {
+  // A missing invitation proves something only in a list that loaded.
+  await openInvites(p, page, verb, soFar);
   for (let i = 0, before = -1; i < 10; i++) {
     const rows = await inviteRows(p, verb, username);
     if (rows.some((r) => r.username === username)) return true;
@@ -360,7 +367,8 @@ async function findInvite(p: Page, page: string, verb: 'Accept' | 'Withdraw', us
 }
 
 export async function connect(p: Page, who: string, note?: string): Promise<string | undefined> {
-  const username = isId(who) ? await openProfile(p, 'connect', who) : who;
+  // The invitation lists the person under their current name, so an old one is swapped for it first.
+  const username = await openProfile(p, 'connect', who, true);
   await open(p, `${LI}/preload/custom-invite/?vanityName=${encodeURIComponent(username)}`);
   const box = dialog(p).first();
   if (!(await visible(box, 12_000))) {
@@ -418,11 +426,20 @@ export async function withdrawInvite(p: Page, who: string): Promise<void> {
   if (await findInvite(p, SENT, 'Withdraw', username, 'the invitation may or may not have been withdrawn')) throw new Error('withdraw_invite: the invitation is still in the list; it may or may not have been withdrawn');
 }
 
-export async function readInvites(p: Page, limit: number): Promise<Invite[]> {
-  await open(p, RECEIVED);
-  if (!(await visible(p.getByText('Manage invitations').or(p.locator('main [aria-label^="Accept "]')), 12_000))) throw new Error('read_invites: the invitations did not load');
+/** The invitations waiting for the owner's answer, or with `sent` the ones he sent that wait for an answer. */
+export async function readInvites(p: Page, limit: number, sent = false): Promise<Invite[]> {
+  const verb = sent ? 'Withdraw' : 'Accept';
+  await openInvites(p, sent ? SENT : RECEIVED, verb, 'nothing was read');
   await pause(1000, 2000);
-  return (await inviteRows(p, 'Accept')).slice(0, limit);
+  let rows = await inviteRows(p, verb);
+  for (let i = 0; rows.length < limit && i < 10; i++) {
+    await p.mouse.wheel(0, 3000);
+    await pause(1200, 2200);
+    const more = await inviteRows(p, verb);
+    if (more.length === rows.length) break;
+    rows = more;
+  }
+  return rows.slice(0, limit);
 }
 
 export async function acceptInvite(p: Page, who: string): Promise<void> {

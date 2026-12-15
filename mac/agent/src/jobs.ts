@@ -227,7 +227,7 @@ export function createRunner(o: RunnerOptions) {
         await li.withdrawInvite(id, username());
         return { withdrawn: true };
       case 'read_invites':
-        return { invites: await li.readInvites(id, asLimit(args.limit, 20)) };
+        return { invites: await li.readInvites(id, asLimit(args.limit, 20), args.direction === 'sent') };
       case 'accept_invite':
         await li.acceptInvite(id, username());
         return { accepted: true };
